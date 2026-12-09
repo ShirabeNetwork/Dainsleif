@@ -23,10 +23,11 @@
 4. **网络框架分级支持范围（明确锁死边界）**：
    - **Tier 1 — 完全支持（MVP 必过 AVD 自动化 CI 回归）**：
      - Layer 0 基础层（APEX 系统 CA / `network_security_config`）
-     - Java HTTPS / Conscrypt / OkHttp / Retrofit
-     - React Native（复用 OkHttp / Conscrypt 后端）
-     - **官方版 Android `libcronet`**（Google Play Services Cronet / 官方 Maven `cronet-embedded`，优先复用 Java `org.chromium.net.X509Util` 与 Pinning 层）
-     - 标准带符号 Native OpenSSL / BoringSSL
+     - **底层 Native TLS 基础设施（OpenSSL / BoringSSL）**：基于 `ShadowHook` + `ByteHook` 提供官方一等支持的 OpenSSL / BoringSSL 底层 Hook 基础设施，向上层框架 Adapter（如官方 `libcronet`、Conscrypt Native、Flutter 等）开放复用，避免上层各自重复造轮子；
+     - **Java / 上层框架**：Java HTTPS / Conscrypt / OkHttp / Retrofit、React Native（复用 OkHttp / Conscrypt 后端）、**官方版 Android `libcronet`**（Google Play Services Cronet / 官方 Maven `cronet-embedded`，优先复用 Java `org.chromium.net.X509Util` / Pinning 层及 BoringSSL 基础设施）；
+   - **Community-Extensible — 统一 TLS Provider API 约定（开放社区扩展 / 反哺）**：
+     - **`wolfSSL` / `LibreSSL` / `mbedTLS`**：因符号命名与内部校验 API 差异较大，**官方主线暂不直接内置支持**；
+     - Shared Core 将制定清晰、稳定的统一 **`TlsBackendProvider` 抽象接口与注册约定**（涵盖库探测、符号解析、策略校验回调桥接、失败降级与卸载），允许社区通过独立扩展、Fork 或 PR 反哺原项目的方式无缝接入 `wolfSSL` / `LibreSSL` / `mbedTLS` 等其他 TLS 栈。
    - **Tier 2 — 尽力而为（Best-Effort，明确声明版本边界，失败静默安全降级）**：
      - Flutter（`libflutter.so` BoringSSL，ARM64 优先特征码扫描，匹配失败安全跳过）
      - `.NET MAUI`（默认 `AndroidMessageHandler` 直接复用 Tier 1 Java/Conscrypt；非默认托管 `SocketsHttpHandler` 视 PoC 结果推进）
@@ -86,6 +87,12 @@ Root Environment                        Non-Root Environment
  Native Engine                              ART Engine
  ShadowHook + ByteHook                      LSPlant (Safe Fallback)
        |                                         |
+       v                                         |
+ Native TLS Foundation (Unified Provider SPI)    |
+  ├─ Official Built-in: OpenSSL / BoringSSL      |
+  └─ Community Extensible: wolfSSL / LibreSSL    |
+     / mbedTLS (via stable Provider contract)    |
+       |                                         |
        +--------------------+--------------------+
                             |
                      Backend Adapters
@@ -96,7 +103,7 @@ Root Environment                        Non-Root Environment
   | - OkHttp / Retrofit     | - .NET MAUI (non-def)   |
   | - React Native (OkHttp) | - WebView (isolated)    |
   | - Official libcronet    |                         |
-  | - Standard Native TLS   |                         |
+  | - OpenSSL / BoringSSL   |                         |
   +-------------------------+-------------------------+
 ```
 
@@ -136,7 +143,8 @@ Root Environment                        Non-Root Environment
 | **OkHttp / Retrofit** | **Tier 1** | ART / Java (`CertificatePinner` 等)，Retrofit 直接复用 | 主流 Android 应用核心后端 |
 | **React Native** | **Tier 1** | 优先复用底层 OkHttp / Conscrypt Adapter | 不额外引入冗余 Hook 引擎 |
 | **官方版 Android `libcronet`** | **Tier 1** | 优先复用 Java 桥接层（`org.chromium.net.X509Util` / Pinning）+ 必要标准符号 Native 层 | 仅承诺官方 Play Services / Maven 发行版，不含私有魔改剥离符号版 |
-| **标准带符号 Native TLS** | **Tier 1** | OpenSSL / BoringSSL 标准导出符号（`ShadowHook` + `ByteHook`） | 不承诺完全剥离符号的私有自研 TLS 栈 |
+| **OpenSSL / BoringSSL 底层设施** | **Tier 1 (Foundation)** | 基于 `ShadowHook` + `ByteHook` 挂接标准校验入口（`SSL_CTX_set_custom_verify` 等） | **核心底层设施**，直接供上层框架 Adapter 复用 |
+| **`wolfSSL` / `LibreSSL` / `mbedTLS`** | **Community Extensible** | 通过 Shared Core 统一 `TlsBackendProvider` SPI 约定接入 | 官方主线暂不内置，开放标准接口供社区扩展、Fork 或 PR 反哺 |
 | **Flutter** | **Tier 2 (Best-Effort)** | `libflutter.so` BoringSSL 特征码定位（ARM64 优先） | 版本升级可能漂移，需 PoC 与自动化测试矩阵，匹配失败安全跳过 |
 | **`.NET MAUI`** | **Tier 2 (Best-Effort)** | 默认 `AndroidMessageHandler` 自动走 Tier 1；非默认 `SocketsHttpHandler` 视 PoC 推进 | 不承诺全面覆盖 Mono AOT 托管栈 |
 | **WebView** | **Tier 2 (Best-Effort)** | Chromium / 系统 WebView | 需处理 `isolatedProcess` 权限隔离与配置传递 |
@@ -175,11 +183,15 @@ shirabe-android-companion/
 │   │   └── shadowhook/
 │   └── art/
 │       └── lsplant/
+├── tls_providers/       # 统一 Native TLS Provider SPI（支持社区扩展）
+│   ├── provider_api/    # 稳定 TlsBackendProvider 接口与注册契约
+│   ├── openssl/         # 官方内置 Tier 1 基础设施
+│   ├── boringssl/       # 官方内置 Tier 1 基础设施（供 Cronet/Flutter 复用）
+│   └── community_examples/ # wolfSSL / LibreSSL / mbedTLS 扩展接口示例与文档
 ├── adapters/
 │   ├── conscrypt/
 │   ├── okhttp/
 │   ├── cronet_official/
-│   ├── native_tls/
 │   ├── flutter/
 │   ├── maui/
 │   └── webview/

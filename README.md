@@ -17,8 +17,9 @@ It does **not** embed a MITM proxy and does **not** forward or decrypt network t
 ## Planned Scope Summary
 
 - **Layer 0 (Zero-Hook Foundation)**: Root Android 14–16 APEX system CA mount (`/apex/com.android.conscrypt/cacerts` + legacy system CA path); Non-Root standard `network_security_config.xml` injection.
-- **Tier 1 (Full Support)**: Layer 0, Java HTTPS / Conscrypt / OkHttp / Retrofit, React Native (OkHttp/Conscrypt), official Android `libcronet` (Java `X509Util` / pinning layer), and standard symbolized Native OpenSSL / BoringSSL.
-- **Tier 2 (Best-Effort)**: Flutter (`libflutter.so`, ARM64-first pattern matching with safe fallback), `.NET MAUI` (default `AndroidMessageHandler` reuses Tier 1; non-default `SocketsHttpHandler` via PoC), and WebView (`isolatedProcess` boundary).
+- **Tier 1 (Full Support)**: Layer 0, **OpenSSL / BoringSSL low-level TLS Hook foundation** (reused by upper-layer adapters), Java HTTPS / Conscrypt / OkHttp / Retrofit, React Native (OkHttp/Conscrypt), and official Android `libcronet` (Java `X509Util` / pinning layer + BoringSSL foundation).
+- **Tier 2 (Best-Effort)**: Flutter (`libflutter.so`, ARM64-first pattern matching built on the BoringSSL foundation with safe fallback), `.NET MAUI` (default `AndroidMessageHandler` reuses Tier 1; non-default `SocketsHttpHandler` via PoC), and WebView (`isolatedProcess` boundary).
+- **Community-Extensible TLS Provider API**: Official support does **not** include `wolfSSL`, `LibreSSL`, or `mbedTLS` due to differing symbol/API surfaces, but Shared Core will define a clean, stable **TLS Backend Provider contract** so community forks, plugins, or upstream PRs can add them without modifying core orchestration.
 - **Explicit Non-Goals**: Xamarin, stripped/proprietary custom Native TLS or privately forked stripped Cronet, commercial packers / anti-tamper / Play Integrity bypass in Non-Root mode.
 
 ## License
