@@ -39,6 +39,10 @@
 5. **ABI 与测试基线**：
    - MVP 优先覆盖 **`arm64-v8a`（真机）+ `x86_64`（AVD 模拟器自动化回归 CI）**，暂不投入 `armeabi-v7a` 内联 Hook 适配；
    - 保持默认安全校验行为，仅对显式配置的自有及授权测试目标生效，禁止全局无条件信任任意证书。
+6. **Android 底层装载与扩展约束（PoC 硬要求）**：
+   - **支持延迟加载（Lazy `dlopen`）**：Native Engine 必须通过 `ShadowHook` 原生 `dlopen` 回调监听新加载的共享库，确保运行时延迟载入的 `libcronet.so`、`libflutter.so` 或第三方 `libssl.so` 能在进入内存瞬间触发对应 `TlsBackendProvider` / Adapter 热挂接，而非仅在启动时扫描一次；
+   - **Per-Module 多实例隔离与防重入**：同一个 App 进程常同时存在多份 BoringSSL/OpenSSL（如系统 Conscrypt + `libcronet.so` + 第三方 SDK），`TlsBackendProvider` 必须按已加载 ELF 模块维度独立探测与记录已 Hook 函数地址，并明确 `ByteHook`（PLT）与 `ShadowHook`（Inline）职责边界，避免对同一目标重复 Hook 导致递归死循环或崩溃；
+   - **社区扩展走编译期 Provider Registry（禁止运行时加载外部 `.so` 插件）**：`wolfSSL` / `LibreSSL` / `mbedTLS` 等扩展通过稳定的 C++ 编译期 `TlsBackendProvider` 注册接口以 PR 反哺或 Fork 自编译方式接入，避免在受限的 Android Linker Namespace 与 SELinux 环境下引入运行时任意 `.so` 加载风险。
 
 ---
 
