@@ -28,6 +28,7 @@ public:
     static JavaMethodSpec VerifyChainSpec();
     static JavaMethodSpec CheckTrustedRecursiveSpec();
     static JavaMethodSpec NetworkSecurityCheckPinsSpec();
+    static JavaMethodSpec AppmattusVerifyCtSpec();
 
 private:
     mutable std::mutex mu_;

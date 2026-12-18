@@ -950,7 +950,111 @@ jobject JNICALL NativeHookDispatch(JNIEnv* env, jclass, jlong cookie, jobjectArr
         return InvokeBackup(env, backup_method, false, args);
     }
 
-    // 2g. Generic interceptor fallback.
+    // 2g. Appmattus CertificateTransparencyBase.verifyCertificateTransparency(String host, List<Certificate>)
+    // Returns VerificationResult$Success$DisabledForHost(host) ONLY when host & chain (if cleanable)
+    // are explicitly authorized by PolicyEngine; otherwise preserves full original CT verification.
+    if (cls == "com/appmattus/certificatetransparency/internal/verifier/CertificateTransparencyBase" &&
+        mname == "verifyCertificateTransparency" && argc >= 3) {
+        jobject this_obj = env->GetObjectArrayElement(args, 0);
+        jobject jhost_obj = env->GetObjectArrayElement(args, 1);
+        jobject certs_obj = env->GetObjectArrayElement(args, 2);
+        if (jhost_obj) {
+            inv.hostname = JStringToStd(env, static_cast<jstring>(jhost_obj));
+        }
+
+        // Try cleaning the certificate chain through this.getCleaner().clean(certs, host) so
+        // PolicyEngine can verify the root CA SHA-256 directly whenever available.
+        if (this_obj && certs_obj && jhost_obj) {
+            jclass base_cls = env->GetObjectClass(this_obj);
+            jmethodID get_cleaner =
+                base_cls ? env->GetMethodID(
+                               base_cls, "getCleaner",
+                               "()Lcom/appmattus/certificatetransparency/chaincleaner/"
+                               "CertificateChainCleaner;")
+                         : nullptr;
+            if (!env->ExceptionCheck() && get_cleaner) {
+                jobject cleaner = env->CallObjectMethod(this_obj, get_cleaner);
+                if (!env->ExceptionCheck() && cleaner) {
+                    jclass cleaner_cls = env->GetObjectClass(cleaner);
+                    jmethodID clean_mid =
+                        cleaner_cls
+                            ? env->GetMethodID(cleaner_cls, "clean",
+                                               "(Ljava/util/List;Ljava/lang/String;)Ljava/util/List;")
+                            : nullptr;
+                    if (!env->ExceptionCheck() && clean_mid) {
+                        jobject cleaned =
+                            env->CallObjectMethod(cleaner, clean_mid, certs_obj, jhost_obj);
+                        if (!env->ExceptionCheck() && cleaned) {
+                            ExtractCertListFingerprints(env, cleaned, inv.cert_sha256_hex,
+                                                        inv.spki_sha256_hex);
+                            env->DeleteLocalRef(cleaned);
+                        } else {
+                            env->ExceptionClear();
+                        }
+                    } else {
+                        env->ExceptionClear();
+                    }
+                    if (cleaner_cls) env->DeleteLocalRef(cleaner_cls);
+                    env->DeleteLocalRef(cleaner);
+                } else {
+                    env->ExceptionClear();
+                }
+            } else {
+                env->ExceptionClear();
+            }
+            if (base_cls) env->DeleteLocalRef(base_cls);
+        }
+
+        const JavaHookDecision dec = rec->interceptor ? rec->interceptor(inv) : JavaHookDecision{};
+        jobject disabled_result = nullptr;
+        if (dec.skip_original && dec.allow_override && this_obj && jhost_obj) {
+            jclass this_cls = env->GetObjectClass(this_obj);
+            jclass class_cls = env->FindClass("java/lang/Class");
+            jmethodID get_cl =
+                class_cls ? env->GetMethodID(class_cls, "getClassLoader", "()Ljava/lang/ClassLoader;")
+                          : nullptr;
+            jobject app_cl = (this_cls && get_cl) ? env->CallObjectMethod(this_cls, get_cl) : nullptr;
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                app_cl = nullptr;
+            }
+            jclass ok_cls = FindClassWithLoader(
+                env,
+                "com/appmattus/certificatetransparency/VerificationResult$Success$DisabledForHost",
+                app_cl);
+            if (ok_cls) {
+                jmethodID ctor = env->GetMethodID(ok_cls, "<init>", "(Ljava/lang/String;)V");
+                if (!env->ExceptionCheck() && ctor) {
+                    disabled_result = env->NewObject(ok_cls, ctor, jhost_obj);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                        disabled_result = nullptr;
+                    }
+                } else {
+                    env->ExceptionClear();
+                }
+                env->DeleteLocalRef(ok_cls);
+            }
+            if (app_cl) env->DeleteLocalRef(app_cl);
+            if (class_cls) env->DeleteLocalRef(class_cls);
+            if (this_cls) env->DeleteLocalRef(this_cls);
+        }
+
+        if (certs_obj) env->DeleteLocalRef(certs_obj);
+        if (jhost_obj) env->DeleteLocalRef(jhost_obj);
+        if (this_obj) env->DeleteLocalRef(this_obj);
+
+        if (disabled_result != nullptr) {
+            Logger::Instance().Info(
+                "adapter.conscrypt",
+                "relaxed Appmattus CertificateTransparency for '" + inv.hostname + "': " +
+                    dec.reason);
+            return disabled_result;
+        }
+        return InvokeBackup(env, backup_method, false, args);
+    }
+
+    // 2h. Generic interceptor fallback.
     const JavaHookDecision dec = rec->interceptor ? rec->interceptor(inv) : JavaHookDecision{};
     if (dec.skip_original) {
         return nullptr;

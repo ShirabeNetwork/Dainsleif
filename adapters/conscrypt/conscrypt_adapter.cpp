@@ -35,6 +35,15 @@ JavaMethodSpec ConscryptAdapter::NetworkSecurityCheckPinsSpec() {
     };
 }
 
+JavaMethodSpec ConscryptAdapter::AppmattusVerifyCtSpec() {
+    return JavaMethodSpec{
+        "com/appmattus/certificatetransparency/internal/verifier/CertificateTransparencyBase",
+        "verifyCertificateTransparency",
+        "(Ljava/lang/String;Ljava/util/List;)Lcom/appmattus/certificatetransparency/VerificationResult;",
+        false,
+    };
+}
+
 bool ConscryptAdapter::IsApplicable(const AdapterContext& ctx) const {
     return ctx.policy_engine != nullptr && ctx.policy_engine->IsEnabled();
 }
@@ -114,6 +123,10 @@ Status ConscryptAdapter::Activate(const AdapterContext& ctx) {
         if (art->HookJavaMethod(ctx.jni_env, NetworkSecurityCheckPinsSpec(), pin_interceptor, &h3)
                 .ok()) {
             hook_ids_.push_back(h3.id);
+        }
+        ArtHookHandle h4{};
+        if (art->HookJavaMethod(ctx.jni_env, AppmattusVerifyCtSpec(), pin_interceptor, &h4).ok()) {
+            hook_ids_.push_back(h4.id);
         }
     }
 
