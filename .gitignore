@@ -1,0 +1,48 @@
+# Build outputs
+build/
+build-*/
+cmake-build-*/
+out/
+dist/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# CMake / Ninja / IDE
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+.cmake/
+.ninja_deps
+.ninja_log
+.idea/
+.vscode/
+.DS_Store
+
+# Android / Gradle
+.gradle/
+local.properties
+*.apk
+*.ap_
+*.aab
+*.dex
+*.keystore
+*.jks
+tests/android_demo/build/
+tests/android_demo/app/build/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Packaging outputs
+packaging/dist/
+*.zip
