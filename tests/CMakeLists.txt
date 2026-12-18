@@ -18,3 +18,16 @@ if(TARGET dainsleif_engines)
     )
     add_test(NAME dainsleif_engines_tests COMMAND dainsleif_engines_tests)
 endif()
+
+if(TARGET dainsleif_tls_providers)
+    add_executable(dainsleif_tls_providers_tests
+        tls_providers_tests.cpp
+    )
+    target_link_libraries(dainsleif_tls_providers_tests PRIVATE
+        dainsleif_tls_providers
+        dainsleif_engines
+        dainsleif_core
+        dainsleif_build_options
+    )
+    add_test(NAME dainsleif_tls_providers_tests COMMAND dainsleif_tls_providers_tests)
+endif()

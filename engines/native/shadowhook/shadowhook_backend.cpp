@@ -346,7 +346,7 @@ std::vector<LoadedModuleInfo> ShadowHookByteHookBackend::EnumerateLoadedModules(
 }
 
 #if defined(__ANDROID__) && defined(DAINSLEIF_HAVE_SHADOWHOOK)
-void ShadowHookByteHookBackend::OnShadowHookDlInitPost(struct dl_phdr_info* info,
+void ShadowHookByteHookBackend::OnShadowHookDlInitPost(::dl_phdr_info* info,
                                                        size_t,
                                                        void* data) {
     auto* self = static_cast<ShadowHookByteHookBackend*>(data);
@@ -363,7 +363,7 @@ void ShadowHookByteHookBackend::OnShadowHookDlInitPost(struct dl_phdr_info* info
     }
 }
 
-void ShadowHookByteHookBackend::OnShadowHookDlFiniPre(struct dl_phdr_info* info,
+void ShadowHookByteHookBackend::OnShadowHookDlFiniPre(::dl_phdr_info* info,
                                                       size_t,
                                                       void* data) {
     auto* self = static_cast<ShadowHookByteHookBackend*>(data);

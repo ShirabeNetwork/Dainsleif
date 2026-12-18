@@ -14,11 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure CMake (Host C++20 + ASan/UBSan)
+      - name: Configure CMake (Host C++20 + ASan/UBSan + Community Examples)
         run: |
           cmake -S . -B build-host \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DDAINSLEIF_BUILD_TESTS=ON \
+            -DDAINSLEIF_BUILD_COMMUNITY_EXAMPLES=ON \
             -DDAINSLEIF_ENABLE_SANITIZERS=ON
 
       - name: Build

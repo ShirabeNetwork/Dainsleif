@@ -7,6 +7,10 @@
 #include <mutex>
 #include <string>
 
+#if defined(__ANDROID__)
+#include <link.h>
+#endif
+
 #include "engines/native/native_engine.hpp"
 
 namespace dainsleif {
@@ -47,8 +51,8 @@ private:
     ModuleUnloadCallback on_unload_;
 
 #if defined(__ANDROID__) && defined(DAINSLEIF_HAVE_SHADOWHOOK)
-    static void OnShadowHookDlInitPost(struct dl_phdr_info* info, size_t size, void* data);
-    static void OnShadowHookDlFiniPre(struct dl_phdr_info* info, size_t size, void* data);
+    static void OnShadowHookDlInitPost(::dl_phdr_info* info, size_t size, void* data);
+    static void OnShadowHookDlFiniPre(::dl_phdr_info* info, size_t size, void* data);
 #endif
 };
 
