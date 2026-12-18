@@ -31,3 +31,17 @@ if(TARGET dainsleif_tls_providers)
     )
     add_test(NAME dainsleif_tls_providers_tests COMMAND dainsleif_tls_providers_tests)
 endif()
+
+if(TARGET dainsleif_adapters)
+    add_executable(dainsleif_adapters_tests
+        adapters_tests.cpp
+    )
+    target_link_libraries(dainsleif_adapters_tests PRIVATE
+        dainsleif_adapters
+        dainsleif_tls_providers
+        dainsleif_engines
+        dainsleif_core
+        dainsleif_build_options
+    )
+    add_test(NAME dainsleif_adapters_tests COMMAND dainsleif_adapters_tests)
+endif()
