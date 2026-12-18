@@ -165,7 +165,8 @@ def load_ca_certificate_der(cert_path: Path, label: Optional[str] = None, index:
         if not m:
             raise ConfigValidationError(f"malformed PEM certificate block in {cert_path}")
         try:
-            der_bytes = base64.b64decode(m.group(1), validate=True)
+            b64_compact = "".join(m.group(1).split())
+            der_bytes = base64.b64decode(b64_compact, validate=True)
         except Exception as exc:
             raise ConfigValidationError(f"invalid base64 in PEM certificate {cert_path}: {exc}") from exc
     else:

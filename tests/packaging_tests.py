@@ -99,6 +99,15 @@ class TestDainsleifApkPatcher(unittest.TestCase):
             expected_fp = hashlib.sha256(der_bytes).hexdigest()
 
             pem_path = Path(td) / "qa_root.pem"
+            # Multi-line 64-char wrapped PEM matching standard OpenSSL output.
+            raw_b64 = base64.b64encode(der_bytes * 4).decode("ascii")
+            wrapped_b64 = "\n".join(raw_b64[i : i + 64] for i in range(0, len(raw_b64), 64))
+            multiline_pem = f"-----BEGIN CERTIFICATE-----\n{wrapped_b64}\n-----END CERTIFICATE-----\n"
+            multiline_path = Path(td) / "qa_multiline.pem"
+            multiline_path.write_text(multiline_pem, encoding="utf-8")
+            ml_info = patcher.load_ca_certificate_der(multiline_path, label="QARootML", index=1)
+            self.assertEqual(ml_info.der_bytes, der_bytes * 4)
+
             pem_path.write_text(_make_pem_cert(der_bytes), encoding="utf-8")
 
             info = patcher.load_ca_certificate_der(pem_path, label="QARoot", index=0)
