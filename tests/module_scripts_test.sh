@@ -55,10 +55,14 @@ for sh_file in \
     "$REPO_ROOT/packaging/ksu_module/post-fs-data.sh" \
     "$REPO_ROOT/packaging/ksu_module/service.sh" \
     "$REPO_ROOT/packaging/ksu_module/uninstall.sh" \
+    "$REPO_ROOT/packaging/ksu_module/ca_ctl.sh" \
+    "$REPO_ROOT/packaging/ksu_module/action.sh" \
     "$REPO_ROOT/packaging/magisk_module/customize.sh" \
     "$REPO_ROOT/packaging/magisk_module/post-fs-data.sh" \
     "$REPO_ROOT/packaging/magisk_module/service.sh" \
     "$REPO_ROOT/packaging/magisk_module/uninstall.sh" \
+    "$REPO_ROOT/packaging/magisk_module/ca_ctl.sh" \
+    "$REPO_ROOT/packaging/magisk_module/action.sh" \
     "$REPO_ROOT/packaging/magisk_module/META-INF/com/google/android/update-binary" \
     "$REPO_ROOT/packaging/build_root_modules.sh"
 do
@@ -178,6 +182,56 @@ for variant in ksu_module magisk_module; do
     DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/uninstall.sh"
     assert_file_not_exists "$tdir/data/state/layer0_mode" "$variant uninstall.sh removes state dir"
     assert_file_exists "$tdir/data/cacerts/9a5ba575.0" "$variant uninstall.sh preserves user certs"
+
+    # 3g. ca_ctl.sh validate-then-inject, config guardrail, killswitch & remove.
+    tdir="$TMP_BASE/${variant}_cactl"
+    mkdir -p "$tdir/data" "$tdir/in"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+            -nodes -days 7 -subj "/CN=DainsleifUnitTestCA" \
+            -keyout "$tdir/in/ca.key" -out "$tdir/in/ca.pem" >/dev/null 2>&1
+        printf 'NOT A CERT\n' > "$tdir/in/bad.pem"
+
+        val_ok="$(DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" validate "$tdir/in/ca.pem")"
+        if printf '%s' "$val_ok" | grep -q '"valid":true'; then
+            PASS_COUNT=$((PASS_COUNT + 1))
+            printf '[PASS] %s ca_ctl.sh validate accepts valid X.509 PEM\n' "$variant"
+        else
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            printf '[FAIL] %s ca_ctl.sh validate failed: %s\n' "$variant" "$val_ok" >&2
+        fi
+
+        if DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" validate "$tdir/in/bad.pem" >/dev/null 2>&1; then
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            printf '[FAIL] %s ca_ctl.sh validate must reject malformed cert\n' "$variant" >&2
+        else
+            PASS_COUNT=$((PASS_COUNT + 1))
+            printf '[PASS] %s ca_ctl.sh validate rejects malformed cert\n' "$variant"
+        fi
+
+        inj_ok="$(DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" inject "$tdir/in/ca.pem")"
+        if printf '%s' "$inj_ok" | grep -q '"ok":true'; then
+            PASS_COUNT=$((PASS_COUNT + 1))
+            printf '[PASS] %s ca_ctl.sh inject installs Layer 0 PEM + Companion DER\n' "$variant"
+        else
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            printf '[FAIL] %s ca_ctl.sh inject failed: %s\n' "$variant" "$inj_ok" >&2
+        fi
+
+        printf '{"schema_version":1,"trust_all":true,"targets":[]}\n' > "$tdir/in/bad_cfg.json"
+        if DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" set-config "$tdir/in/bad_cfg.json" >/dev/null 2>&1; then
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            printf '[FAIL] %s ca_ctl.sh set-config must reject trust_all\n' "$variant" >&2
+        else
+            PASS_COUNT=$((PASS_COUNT + 1))
+            printf '[PASS] %s ca_ctl.sh set-config rejects trust_all\n' "$variant"
+        fi
+
+        DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" killswitch on >/dev/null
+        assert_file_exists "$tdir/data/disable" "$variant ca_ctl.sh killswitch on creates disable flag"
+        DAINSLEIF_DATA_DIR="$tdir/data" sh "$mod_dir/ca_ctl.sh" killswitch off >/dev/null
+        assert_file_not_exists "$tdir/data/disable" "$variant ca_ctl.sh killswitch off removes disable flag"
+    fi
 done
 
 # 4. Test build_root_modules.sh assembly into flashable KSU & Magisk zips.
@@ -199,6 +253,9 @@ assert_file_exists "$dist_dir/dainsleif-ksu-v0.1.0.zip" "build_root_modules prod
 assert_file_exists "$dist_dir/dainsleif-magisk-v0.1.0.zip" "build_root_modules produces Magisk zip"
 
 if unzip -l "$dist_dir/dainsleif-ksu-v0.1.0.zip" | grep -q "zygisk/arm64-v8a.so" && \
+   unzip -l "$dist_dir/dainsleif-ksu-v0.1.0.zip" | grep -q "webroot/index.html" && \
+   unzip -l "$dist_dir/dainsleif-ksu-v0.1.0.zip" | grep -q "ca_ctl.sh" && \
+   unzip -l "$dist_dir/dainsleif-magisk-v0.1.0.zip" | grep -q "webroot/index.html" && \
    unzip -l "$dist_dir/dainsleif-magisk-v0.1.0.zip" | grep -q "META-INF/com/google/android/update-binary"; then
     PASS_COUNT=$((PASS_COUNT + 1))
     printf '[PASS] packaged module zips contain expected Zygisk & Magisk structure\n'

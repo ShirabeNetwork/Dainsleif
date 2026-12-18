@@ -85,7 +85,7 @@ EOF
 fi
 
 # Set strict module binary & script permissions if present.
-for dainsleif_script in "$MOD_DIR/post-fs-data.sh" "$MOD_DIR/service.sh" "$MOD_DIR/uninstall.sh"; do
+for dainsleif_script in "$MOD_DIR/post-fs-data.sh" "$MOD_DIR/service.sh" "$MOD_DIR/uninstall.sh" "$MOD_DIR/ca_ctl.sh" "$MOD_DIR/action.sh"; do
     if [ -f "$dainsleif_script" ]; then
         chmod 0755 "$dainsleif_script"
     fi

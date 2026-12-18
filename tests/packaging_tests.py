@@ -23,6 +23,13 @@ patcher = importlib.util.module_from_spec(_SPEC)
 sys.modules["dainsleif_patcher"] = patcher
 _SPEC.loader.exec_module(patcher)
 
+_ADB_MON_PATH = REPO_ROOT / "tools" / "dainsleif_adb_monitor.py"
+_ADB_SPEC = importlib.util.spec_from_file_location("dainsleif_adb_monitor", _ADB_MON_PATH)
+assert _ADB_SPEC is not None and _ADB_SPEC.loader is not None
+adb_mon = importlib.util.module_from_spec(_ADB_SPEC)
+sys.modules["dainsleif_adb_monitor"] = adb_mon
+_ADB_SPEC.loader.exec_module(adb_mon)
+
 
 def _make_pem_cert(der_payload: bytes) -> str:
     b64 = base64.b64encode(der_payload).decode("ascii")
@@ -294,6 +301,52 @@ class TestDainsleifApkPatcher(unittest.TestCase):
                 0,
             )
             self.assertTrue(out_apk.is_file())
+
+    def test_adb_monitor_local_x509_validation_and_webroot_present(self) -> None:
+        import subprocess
+
+        # Verify both KSU and Magisk ship identical Validate-Then-Inject WebUI
+        ksu_html = (REPO_ROOT / "packaging" / "ksu_module" / "webroot" / "index.html").read_text(encoding="utf-8")
+        mag_html = (REPO_ROOT / "packaging" / "magisk_module" / "webroot" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(ksu_html, mag_html)
+        self.assertIn("1. Validate Certificate", ksu_html)
+        self.assertIn("2. Confirm &amp; Inject CA", ksu_html)
+
+        # Reject invalid / oversized certs
+        self.assertFalse(adb_mon.validate_x509_bytes_locally(b"")["valid"])
+        self.assertFalse(adb_mon.validate_x509_bytes_locally(b"NOT-A-CERT")["valid"])
+        self.assertFalse(adb_mon.validate_x509_bytes_locally(b"A" * 40000)["valid"])
+
+        # Validate real PEM + DER X.509 CA generated via openssl
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            pem = tdp / "ca.pem"
+            der = tdp / "ca.der"
+            key = tdp / "ca.key"
+            subprocess.run(
+                [
+                    "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-nodes", "-days", "30", "-subj", "/CN=DainsleifWebUITestCA",
+                    "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-keyout", str(key), "-out", str(pem),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["openssl", "x509", "-in", str(pem), "-outform", "DER", "-out", str(der)],
+                check=True,
+                capture_output=True,
+            )
+
+            res_pem = adb_mon.validate_x509_bytes_locally(pem.read_bytes())
+            res_der = adb_mon.validate_x509_bytes_locally(der.read_bytes())
+            self.assertTrue(res_pem["valid"])
+            self.assertTrue(res_der["valid"])
+            self.assertTrue(res_pem["is_ca_basic_constraints"])
+            self.assertEqual(res_pem["sha256_der_hex"], res_der["sha256_der_hex"])
+            self.assertEqual(res_pem["android_hash_filename"], res_der["android_hash_filename"])
+            self.assertRegex(str(res_pem["android_hash_filename"]), r"^[0-9a-f]{8}\.0$")
 
 
 if __name__ == "__main__":

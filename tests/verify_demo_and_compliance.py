@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-IMPL_DIRS = ("core", "engines", "tls_providers", "adapters", "loaders", "packaging")
+IMPL_DIRS = ("core", "engines", "tls_providers", "adapters", "loaders", "packaging", "tools")
 
 # Patterns that must NEVER appear in Dainsleif implementation code (strict zero-MITM boundary).
 FORBIDDEN_MITM_PATTERNS = (

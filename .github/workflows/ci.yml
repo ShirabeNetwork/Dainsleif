@@ -103,10 +103,14 @@ jobs:
             packaging/ksu_module/post-fs-data.sh \
             packaging/ksu_module/service.sh \
             packaging/ksu_module/uninstall.sh \
+            packaging/ksu_module/ca_ctl.sh \
+            packaging/ksu_module/action.sh \
             packaging/magisk_module/customize.sh \
             packaging/magisk_module/post-fs-data.sh \
             packaging/magisk_module/service.sh \
             packaging/magisk_module/uninstall.sh \
+            packaging/magisk_module/ca_ctl.sh \
+            packaging/magisk_module/action.sh \
             packaging/magisk_module/META-INF/com/google/android/update-binary \
             packaging/build_root_modules.sh \
             tests/module_scripts_test.sh

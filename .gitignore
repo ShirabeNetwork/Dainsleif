@@ -46,3 +46,7 @@ venv/
 # Packaging outputs
 packaging/dist/
 *.zip
+
+# Local experiment lab artifacts (downloaded APKs, generated test certs/keys)
+lab/apks/
+lab/certs/

@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dainsleif — CA Validation &amp; Policy Console</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-2: #1f2630;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --ok-bg: rgba(63, 185, 80, 0.12);
+      --warn: #d29922;
+      --warn-bg: rgba(210, 153, 34, 0.14);
+      --err: #f85149;
+      --err-bg: rgba(248, 81, 73, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(63, 185, 80, 0.45); background: var(--ok-bg); }
+    .badge.warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.45); background: var(--warn-bg); }
+    .badge.err { color: var(--err); border-color: rgba(248, 81, 73, 0.45); background: var(--err-bg); }
+    .notice {
+      background: rgba(88, 166, 255, 0.08);
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      padding: 8px 20px;
+      font-size: 12px;
+    }
+    main {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card.wide { grid-column: 1 / -1; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .kv {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .kv .k {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kv .v {
+      margin-top: 2px;
+      font-family: var(--mono);
+      font-size: 12px;
+      word-break: break-all;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    input[type="text"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    textarea { min-height: 118px; resize: vertical; }
+    input[type="file"] {
+      width: 100%;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button.primary { background: #1f6feb; border-color: #388bfd; color: #ffffff; }
+    button.ok { background: #238636; border-color: #2ea043; color: #ffffff; }
+    button.danger { background: rgba(248, 81, 73, 0.16); border-color: rgba(248, 81, 73, 0.5); color: var(--err); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .result-box {
+      border-radius: 6px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+    }
+    .result-box.ok { border-color: rgba(63, 185, 80, 0.5); background: var(--ok-bg); }
+    .result-box.err { border-color: rgba(248, 81, 73, 0.5); background: var(--err-bg); }
+    .result-box.warn { border-color: rgba(210, 153, 34, 0.5); background: var(--warn-bg); }
+    .cert-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cert-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    pre.logbox {
+      margin: 0;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      max-height: 260px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #c9d1d9;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Dainsleif Module Console</h1>
+      <span id="transportBadge" class="badge">detecting transport...</span>
+    </div>
+    <div class="row">
+      <button id="refreshBtn" type="button">Refresh Status</button>
+      <button id="killswitchBtn" type="button" class="danger">Kill-Switch: --</button>
+    </div>
+  </header>
+  <div class="notice">
+    Authorized &amp; owned test targets only (GPLv3). Certificate injection enforces pre-injection X.509 validation, root-only permissions (0600/0644), and explicit domain/package allowlists. Zero MITM proxying.
+  </div>
+
+  <main>
+    <!-- Live Status Telemetry -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Module &amp; Layer 0 Status</h2>
+        <span id="layer0Badge" class="badge">unknown</span>
+      </div>
+      <div class="kv-grid">
+        <div class="kv"><div class="k">Layer 0 Mode</div><div id="stLayer0" class="v">--</div></div>
+        <div class="kv"><div class="k">APEX Mounted</div><div id="stApex" class="v">--</div></div>
+        <div class="kv"><div class="k">Zygisk Binary</div><div id="stZygisk" class="v">--</div></div>
+        <div class="kv"><div class="k">Companion Config</div><div id="stConfig" class="v">--</div></div>
+      </div>
+      <div>
+        <label>Installed Custom Layer 0 CAs (/data/adb/dainsleif/cacerts/)</label>
+        <div id="installedCaList" class="cert-list">
+          <div class="muted">No custom CA installed.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Two-Stage Validate-Then-Inject CA Card -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Validate &amp; Inject Custom Test CA</h2>
+        <span id="valStepBadge" class="badge">Step 1: Validate</span>
+      </div>
+
+      <div>
+        <label for="certFile">Load X.509 Certificate File (.pem / .crt / .cer / .der, max 32 KiB)</label>
+        <input id="certFile" type="file" accept=".pem,.crt,.cer,.der,.0,application/x-x509-ca-cert" />
+      </div>
+
+      <div>
+        <label for="certPem">Or Paste PEM Certificate Text</label>
+        <textarea id="certPem" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
+      </div>
+
+      <label class="check-row">
+        <input id="applyLiveChk" type="checkbox" checked />
+        Apply Layer 0 bind-mount immediately (hot-mount + Zygote namespace propagation)
+      </label>
+
+      <div class="row">
+        <button id="validateBtn" type="button" class="primary">1. Validate Certificate</button>
+        <button id="injectBtn" type="button" class="ok" disabled>2. Confirm &amp; Inject CA</button>
+      </div>
+
+      <div id="validationResult" class="result-box hidden"></div>
+    </section>
+
+    <!-- Scoped Target Policy Builder -->
+    <section class="card wide">
+      <div class="card-head">
+        <h2>Scoped Companion Policy (/data/adb/dainsleif/config.json)</h2>
+        <span class="badge">Secure-by-Default</span>
+      </div>
+      <div class="kv-grid">
+        <div>
+          <label for="polPkg">Explicit Package Name (no wildcards)</label>
+          <input id="polPkg" type="text" placeholder="org.dainsleif.demo" />
+        </div>
+        <div>
+          <label for="polDomains">Allowed Domains (comma-separated, e.g. api.dainsleif.local, *.staging.dainsleif.local)</label>
+          <input id="polDomains" type="text" placeholder="api.dainsleif.local" />
+        </div>
+        <div>
+          <label for="polSha256">Trusted CA SHA-256 DER (auto-filled after validation)</label>
+          <input id="polSha256" type="text" placeholder="64-character lowercase hex" />
+        </div>
+      </div>
+      <div class="row">
+        <label class="check-row"><input id="polPin" type="checkbox" checked /> Allow Pin Relaxation (scoped domains only)</label>
+        <label class="check-row"><input id="polNative" type="checkbox" checked /> Native TLS Hooks</label>
+        <label class="check-row"><input id="polArt" type="checkbox" checked /> ART Hooks</label>
+        <label class="check-row"><input id="polTier2" type="checkbox" /> Tier 2 Adapters (Flutter / WebView isolatedProcess)</label>
+      </div>
+      <div class="row">
+        <button id="savePolicyBtn" type="button" class="primary">Validate &amp; Deploy Companion Config</button>
+        <span id="policyMsg" class="muted"></span>
+      </div>
+    </section>
+
+    <!-- Live Logcat Monitor -->
+    <section class="card wide">
+      <div class="card-head">
+        <h2>Live Module Telemetry &amp; Logcat</h2>
+        <div class="row">
+          <label class="check-row"><input id="autoLogChk" type="checkbox" /> Auto-refresh (3s)</label>
+          <button id="refreshLogsBtn" type="button">Fetch Logs</button>
+        </div>
+      </div>
+      <pre id="logOutput" class="logbox">Click "Fetch Logs" to inspect Dainsleif / Zygisk runtime output.</pre>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const MODULE_CTL = "/data/adb/modules/dainsleif/ca_ctl.sh";
+      const isKsuNative = typeof window.ksu === "object" && typeof window.ksu.exec === "function";
+
+      const state = {
+        validated: false,
+        certBase64: "",
+        certFormat: "PEM",
+        validationData: null,
+        disabled: false,
+        logTimer: null,
+      };
+
+      const el = (id) => document.getElementById(id);
+
+      el("transportBadge").textContent = isKsuNative ? "KernelSU WebUI (ksu.exec)" : "Local ADB Bridge (HTTP)";
+      el("transportBadge").className = "badge ok";
+
+      function ksuExec(cmd) {
+        return new Promise((resolve, reject) => {
+          const cbName = "_dainsleif_cb_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+          window[cbName] = function (errno, stdout, stderr) {
+            delete window[cbName];
+            resolve({ errno: Number(errno), stdout: String(stdout || ""), stderr: String(stderr || "") });
+          };
+          try {
+            window.ksu.exec(cmd, "{}", cbName);
+          } catch (err) {
+            delete window[cbName];
+            reject(err);
+          }
+        });
+      }
+
+      async function apiCall(endpoint, bodyObj) {
+        if (!isKsuNative) {
+          const resp = await fetch(endpoint, {
+            method: bodyObj ? "POST" : "GET",
+            headers: bodyObj ? { "Content-Type": "application/json" } : {},
+            body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+          });
+          return resp.json();
+        }
+
+        // On-device KernelSU / KsuWebUI execution via ca_ctl.sh
+        if (endpoint === "/api/status") {
+          const r = await ksuExec(`sh "${MODULE_CTL}" status`);
+          return JSON.parse(r.stdout || "{}");
+        }
+        if (endpoint === "/api/logs") {
+          const r = await ksuExec(`sh "${MODULE_CTL}" logs 100`);
+          return { logs: r.stdout || r.stderr || "" };
+        }
+        if (endpoint === "/api/killswitch") {
+          const mode = bodyObj.disabled ? "on" : "off";
+          const r = await ksuExec(`sh "${MODULE_CTL}" killswitch ${mode}`);
+          return JSON.parse(r.stdout || "{}");
+        }
+        if (endpoint === "/api/remove") {
+          const safe = String(bodyObj.filename || "").replace(/[^0-9a-f.]/g, "");
+          const r = await ksuExec(`sh "${MODULE_CTL}" remove "${safe}"`);
+          return JSON.parse(r.stdout || "{}");
+        }
+        if (endpoint === "/api/validate" || endpoint === "/api/inject") {
+          const tmp = "/data/adb/dainsleif/state/_webui_candidate.cert";
+          const b64 = String(bodyObj.cert_base64 || "").replace(/[^A-Za-z0-9+/=]/g, "");
+          await ksuExec(`mkdir -p /data/adb/dainsleif/state && printf '%s' '${b64}' | base64 -d > "${tmp}" && chmod 0600 "${tmp}"`);
+          const action = endpoint === "/api/validate"
+            ? `sh "${MODULE_CTL}" validate "${tmp}"`
+            : `sh "${MODULE_CTL}" inject "${tmp}" "" "" ${bodyObj.apply_live ? 1 : 0}`;
+          const r = await ksuExec(action);
+          await ksuExec(`rm -f "${tmp}"`);
+          return JSON.parse(r.stdout || '{"ok":false,"valid":false,"error":"empty output"}');
+        }
+        if (endpoint === "/api/config") {
+          const tmp = "/data/adb/dainsleif/state/_webui_config.json";
+          const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(bodyObj.config, null, 2))));
+          await ksuExec(`mkdir -p /data/adb/dainsleif/state && printf '%s' '${b64}' | base64 -d > "${tmp}" && chmod 0600 "${tmp}"`);
+          const r = await ksuExec(`sh "${MODULE_CTL}" set-config "${tmp}"`);
+          await ksuExec(`rm -f "${tmp}"`);
+          return JSON.parse(r.stdout || '{"ok":false,"error":"empty output"}');
+        }
+        throw new Error("Unsupported endpoint: " + endpoint);
+      }
+
+      function invalidateCandidate() {
+        state.validated = false;
+        state.validationData = null;
+        el("injectBtn").disabled = true;
+        el("valStepBadge").textContent = "Step 1: Validate";
+        el("valStepBadge").className = "badge";
+      }
+
+      function escapeHtml(s) {
+        return String(s || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderStatus(data) {
+        const mode = data.layer0_mode || "none";
+        state.disabled = Boolean(data.disabled);
+
+        el("stLayer0").textContent = mode;
+        el("stApex").textContent = data.apex_present ? (data.apex_mounted ? "mounted (tmpfs)" : "present (unmounted)") : "not present";
+        el("stZygisk").textContent = data.zygisk_present ? "present" : "missing";
+        el("stConfig").textContent = data.config_present ? "deployed (0600)" : "not configured";
+
+        const badge = el("layer0Badge");
+        if (state.disabled) {
+          badge.textContent = "DISABLED (KILL-SWITCH)";
+          badge.className = "badge err";
+        } else if (mode === "apex_system_ca" || mode === "legacy_system_ca") {
+          badge.textContent = "ACTIVE: " + mode;
+          badge.className = "badge ok";
+        } else {
+          badge.textContent = "IDLE (" + mode + ")";
+          badge.className = "badge warn";
+        }
+
+        el("killswitchBtn").textContent = state.disabled ? "Kill-Switch: ON (Resume)" : "Kill-Switch: OFF (Disable)";
+
+        const list = el("installedCaList");
+        const cas = Array.isArray(data.custom_cas) ? data.custom_cas : [];
+        if (cas.length === 0) {
+          list.innerHTML = '<div class="muted">No custom CA installed in /data/adb/dainsleif/cacerts/.</div>';
+          return;
+        }
+        list.innerHTML = cas.map((c) => `
+          <div class="cert-item">
+            <span>${escapeHtml(c.filename)} <span class="muted">(${Number(c.size_bytes || 0)} B)</span></span>
+            <button type="button" class="danger" data-remove="${escapeHtml(c.filename)}">Remove</button>
+          </div>
+        `).join("");
+
+        list.querySelectorAll("button[data-remove]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const fname = btn.getAttribute("data-remove");
+            const res = await apiCall("/api/remove", { filename: fname });
+            if (!res.ok) {
+              alert("Remove failed: " + (res.error || "unknown error"));
+            }
+            await refreshStatus();
+          });
+        });
+      }
+
+      async function refreshStatus() {
+        try {
+          const data = await apiCall("/api/status");
+          renderStatus(data);
+        } catch (err) {
+          el("layer0Badge").textContent = "ERROR";
+          el("layer0Badge").className = "badge err";
+          el("stLayer0").textContent = String(err.message || err);
+        }
+      }
+
+      async function refreshLogs() {
+        try {
+          const data = await apiCall("/api/logs");
+          el("logOutput").textContent = data.logs || "(no Dainsleif log lines yet)";
+        } catch (err) {
+          el("logOutput").textContent = "Failed to fetch logs: " + String(err.message || err);
+        }
+      }
+
+      function arrayBufferToBase64(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 1) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        return btoa(bin);
+      }
+
+      el("certFile").addEventListener("change", async (ev) => {
+        invalidateCandidate();
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        const buf = await file.arrayBuffer();
+        state.certBase64 = arrayBufferToBase64(buf);
+        const textPreview = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+        if (textPreview.includes("-----BEGIN CERTIFICATE-----")) {
+          el("certPem").value = textPreview.trim();
+          state.certFormat = "PEM";
+        } else {
+          el("certPem").value = `[Binary DER loaded: ${file.name}, ${buf.byteLength} bytes]`;
+          state.certFormat = "DER";
+        }
+      });
+
+      el("certPem").addEventListener("input", () => {
+        invalidateCandidate();
+        const txt = el("certPem").value.trim();
+        if (txt.includes("-----BEGIN CERTIFICATE-----")) {
+          state.certBase64 = btoa(unescape(encodeURIComponent(txt + "\n")));
+          state.certFormat = "PEM";
+        } else {
+          state.certBase64 = "";
+        }
+      });
+
+      el("validateBtn").addEventListener("click", async () => {
+        invalidateCandidate();
+        const box = el("validationResult");
+        box.classList.remove("hidden", "ok", "err", "warn");
+
+        if (!state.certBase64) {
+          const txt = el("certPem").value.trim();
+          if (txt) {
+            state.certBase64 = btoa(unescape(encodeURIComponent(txt + "\n")));
+          }
+        }
+        if (!state.certBase64) {
+          box.classList.add("err");
+          box.textContent = "Please select a certificate file or paste PEM certificate text first.";
+          return;
+        }
+
+        box.textContent = "Validating X.509 certificate...";
+        try {
+          const res = await apiCall("/api/validate", { cert_base64: state.certBase64 });
+          if (res.valid) {
+            state.validated = true;
+            state.validationData = res;
+            el("injectBtn").disabled = false;
+            el("valStepBadge").textContent = "Validated — Ready to Inject";
+            el("valStepBadge").className = "badge ok";
+            if (res.sha256_der_hex) {
+              el("polSha256").value = res.sha256_der_hex;
+            }
+            box.classList.add("ok");
+            box.innerHTML = [
+              `<strong>VALID X.509 CERTIFICATE (${escapeHtml(res.format || "PEM")}, ${Number(res.size_bytes || 0)} B)</strong>`,
+              `<div><strong>Subject:</strong> <code>${escapeHtml(res.subject || "--")}</code></div>`,
+              `<div><strong>Issuer:</strong> <code>${escapeHtml(res.issuer || "--")}</code></div>`,
+              `<div><strong>Validity:</strong> <code>${escapeHtml(res.not_before || "--")}</code> &rarr; <code>${escapeHtml(res.not_after || "--")}</code></div>`,
+              `<div><strong>Android Layer 0 File:</strong> <code>${escapeHtml(res.android_hash_filename || "--")}</code>${res.already_installed ? " <em>(already installed — will overwrite)</em>" : ""}</div>`,
+              `<div><strong>SHA-256 DER:</strong> <code>${escapeHtml(res.sha256_der_hex || "--")}</code></div>`,
+            ].join("");
+          } else {
+            box.classList.add("err");
+            el("valStepBadge").textContent = "Validation Failed";
+            el("valStepBadge").className = "badge err";
+            box.innerHTML = `<strong>REJECTED:</strong> ${escapeHtml(res.error || "Invalid certificate")}`;
+          }
+        } catch (err) {
+          box.classList.add("err");
+          box.textContent = "Validation error: " + String(err.message || err);
+        }
+      });
+
+      el("injectBtn").addEventListener("click", async () => {
+        if (!state.validated || !state.certBase64) return;
+        const box = el("validationResult");
+        el("injectBtn").disabled = true;
+        try {
+          const res = await apiCall("/api/inject", {
+            cert_base64: state.certBase64,
+            apply_live: el("applyLiveChk").checked,
+          });
+          box.classList.remove("ok", "err", "warn");
+          if (res.ok) {
+            box.classList.add("ok");
+            box.innerHTML =
+              `<strong>INJECTED SUCCESSFULLY</strong><br/>` +
+              `Layer 0 file: <code>${escapeHtml(res.android_hash_filename)}</code><br/>` +
+              `Companion SHA-256 DER: <code>${escapeHtml(res.sha256_der_hex)}</code><br/>` +
+              `Hot-mounted now: <code>${res.applied_live ? "yes" : "no (reboot to apply)"}</code>`;
+            await refreshStatus();
+          } else {
+            box.classList.add("err");
+            box.textContent = "Injection failed: " + (res.error || "unknown error");
+          }
+        } catch (err) {
+          box.classList.add("err");
+          box.textContent = "Injection error: " + String(err.message || err);
+        }
+      });
+
+      el("savePolicyBtn").addEventListener("click", async () => {
+        const msg = el("policyMsg");
+        const pkg = el("polPkg").value.trim();
+        const domains = el("polDomains").value.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+        const sha256 = el("polSha256").value.trim().toLowerCase().replace(/[:\s]/g, "");
+
+        if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(pkg)) {
+          msg.textContent = "Invalid package_name (wildcards forbidden).";
+          return;
+        }
+        if (domains.length === 0 || domains.some((d) => d === "*" || d === "*.*")) {
+          msg.textContent = "Provide explicit allowed_domains (bare wildcards forbidden).";
+          return;
+        }
+        if (!/^[0-9a-f]{64}$/.test(sha256)) {
+          msg.textContent = "Provide a valid 64-hex SHA-256 DER fingerprint (validate a CA first).";
+          return;
+        }
+
+        const cfg = {
+          schema_version: 1,
+          enabled: true,
+          deployment_mode: "root_zygisk",
+          log_level: "info",
+          targets: [
+            {
+              package_name: pkg,
+              allowed_domains: domains,
+              trusted_cas: [{ label: "WebUIValidatedCA", sha256_der_hex: sha256 }],
+              allowed_spki_sha256: [],
+              allow_pin_relaxation: el("polPin").checked,
+              enable_native_tls_hooks: el("polNative").checked,
+              enable_art_hooks: el("polArt").checked,
+              enable_tier2_adapters: el("polTier2").checked,
+            },
+          ],
+        };
+
+        msg.textContent = "Deploying config.json (0600)...";
+        try {
+          const res = await apiCall("/api/config", { config: cfg });
+          msg.textContent = res.ok
+            ? "Deployed scoped config.json (mode 0600, root:root)."
+            : "Rejected: " + (res.error || "unknown error");
+          await refreshStatus();
+        } catch (err) {
+          msg.textContent = "Deploy error: " + String(err.message || err);
+        }
+      });
+
+      el("killswitchBtn").addEventListener("click", async () => {
+        await apiCall("/api/killswitch", { disabled: !state.disabled });
+        await refreshStatus();
+      });
+
+      el("refreshBtn").addEventListener("click", refreshStatus);
+      el("refreshLogsBtn").addEventListener("click", refreshLogs);
+      el("autoLogChk").addEventListener("change", () => {
+        if (state.logTimer) {
+          clearInterval(state.logTimer);
+          state.logTimer = null;
+        }
+        if (el("autoLogChk").checked) {
+          refreshLogs();
+          state.logTimer = setInterval(refreshLogs, 3000);
+        }
+      });
+
+      refreshStatus();
+    })();
+  </script>
+</body>
+</html>
