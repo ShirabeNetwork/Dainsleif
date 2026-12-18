@@ -1,0 +1,6 @@
+id=dainsleif
+name=Dainsleif (Magisk / Zygisk)
+version=v0.1.0
+versionCode=1
+author=Shirabe Developers
+description=Standalone Android TLS trust-policy testing toolkit (Layer 0 APEX CA mount + Zygisk v4 dual-loader). Authorized testing only.

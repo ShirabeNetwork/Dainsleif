@@ -80,3 +80,30 @@ jobs:
             exit 1
           fi
           echo "All produced shared libraries meet 16 KB ELF page alignment."
+
+  packaging-and-shellcheck:
+    name: Layer 0 Scripts (shellcheck) & APK Patcher Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run shellcheck on all KSU/Magisk/packaging/test shell scripts
+        run: |
+          shellcheck -S warning \
+            packaging/ksu_module/customize.sh \
+            packaging/ksu_module/post-fs-data.sh \
+            packaging/ksu_module/service.sh \
+            packaging/ksu_module/uninstall.sh \
+            packaging/magisk_module/customize.sh \
+            packaging/magisk_module/post-fs-data.sh \
+            packaging/magisk_module/service.sh \
+            packaging/magisk_module/uninstall.sh \
+            packaging/magisk_module/META-INF/com/google/android/update-binary \
+            packaging/build_root_modules.sh \
+            tests/module_scripts_test.sh
+
+      - name: Run Root Module Layer 0 script unit tests
+        run: sh tests/module_scripts_test.sh
+
+      - name: Run Non-Root APK Patcher Python unit tests
+        run: python3 -m unittest -v tests/packaging_tests.py
