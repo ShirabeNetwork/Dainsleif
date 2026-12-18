@@ -16,6 +16,15 @@ JavaMethodSpec OkHttpAdapter::CheckListSpec() {
     };
 }
 
+JavaMethodSpec OkHttpAdapter::CheckArraySpec() {
+    return JavaMethodSpec{
+        "okhttp3/CertificatePinner",
+        "check",
+        "(Ljava/lang/String;[Ljava/security/cert/Certificate;)V",
+        false,
+    };
+}
+
 JavaMethodSpec OkHttpAdapter::CheckKotlinSpec() {
     return JavaMethodSpec{
         "okhttp3/CertificatePinner",
@@ -72,8 +81,14 @@ Status OkHttpAdapter::Activate(const AdapterContext& ctx) {
         hook_ids_.push_back(h2.id);
     }
 
+    ArtHookHandle h3{};
+    Status st3 = art->HookJavaMethod(ctx.jni_env, CheckArraySpec(), interceptor, &h3);
+    if (st3.ok()) {
+        hook_ids_.push_back(h3.id);
+    }
+
     if (hook_ids_.empty()) {
-        return st1.ok() ? st2 : st1;
+        return st1.ok() ? (st2.ok() ? st3 : st2) : st1;
     }
 
     Logger::Instance().Info("adapter.okhttp",

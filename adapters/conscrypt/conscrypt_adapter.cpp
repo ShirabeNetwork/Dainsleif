@@ -26,6 +26,15 @@ JavaMethodSpec ConscryptAdapter::CheckTrustedRecursiveSpec() {
     };
 }
 
+JavaMethodSpec ConscryptAdapter::NetworkSecurityCheckPinsSpec() {
+    return JavaMethodSpec{
+        "android/security/net/config/NetworkSecurityTrustManager",
+        "checkPins",
+        "(Ljava/util/List;)V",
+        false,
+    };
+}
+
 bool ConscryptAdapter::IsApplicable(const AdapterContext& ctx) const {
     return ctx.policy_engine != nullptr && ctx.policy_engine->IsEnabled();
 }
@@ -86,6 +95,26 @@ Status ConscryptAdapter::Activate(const AdapterContext& ctx) {
     Status st2 = art->HookJavaMethod(ctx.jni_env, CheckTrustedRecursiveSpec(), interceptor, &h2);
     if (st2.ok()) {
         hook_ids_.push_back(h2.id);
+    }
+
+    if (ctx.target_policy.allow_pin_relaxation) {
+        auto pin_interceptor = [policy, pkg](const JavaMethodInvocation& inv) -> JavaHookDecision {
+            CertificateChainView chain;
+            chain.cert_sha256_hex = inv.cert_sha256_hex;
+            chain.spki_sha256_hex = inv.spki_sha256_hex;
+            const bool has_chain = !chain.cert_sha256_hex.empty() || !chain.spki_sha256_hex.empty();
+            const PolicyDecision dec =
+                policy->EvaluatePinRelaxation(pkg, inv.hostname, has_chain ? &chain : nullptr);
+            if (dec.ShouldRelaxPinning()) {
+                return JavaHookDecision{true, true, dec.reason};
+            }
+            return JavaHookDecision{false, false, dec.reason};
+        };
+        ArtHookHandle h3{};
+        if (art->HookJavaMethod(ctx.jni_env, NetworkSecurityCheckPinsSpec(), pin_interceptor, &h3)
+                .ok()) {
+            hook_ids_.push_back(h3.id);
+        }
     }
 
     if (hook_ids_.empty()) {

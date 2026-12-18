@@ -3,14 +3,18 @@
 
 #include "engines/native/shadowhook/shadowhook_backend.hpp"
 
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 #include "core/logging/logger.hpp"
 
 #if defined(__ANDROID__)
 #include <dlfcn.h>
+#include <elf.h>
 #include <link.h>
 #if defined(DAINSLEIF_HAVE_SHADOWHOOK)
 #include <shadowhook.h>
@@ -38,6 +42,267 @@ std::string BasenameOfPath(std::string_view path) {
 std::mutex g_art_stub_mu;
 std::map<void*, void*> g_art_target_to_stub;
 void* g_libart_shadowhook_handle = nullptr;
+
+// Lazy-loaded ELF64 symbol index for libart.so covering .dynsym, .symtab, and
+// XZ-compressed .gnu_debugdata (required on Android 15/16 for .__uniq.* prefix symbols).
+struct LibArtSymbolIndex {
+    bool loaded = false;
+    uintptr_t load_bias = 0;
+    std::vector<std::pair<std::string, uintptr_t>> symbols;
+    std::unordered_map<std::string, uintptr_t> exact_map;
+};
+
+LibArtSymbolIndex g_libart_sym_index;
+
+struct SzAlloc {
+    void* (*Alloc)(const void* p, size_t size);
+    void (*Free)(const void* p, void* address);
+};
+
+void* SzMalloc(const void*, size_t size) {
+    return std::malloc(size);
+}
+
+void SzFree(const void*, void* addr) {
+    std::free(addr);
+}
+
+bool DecompressXzViaSystemLiblzma(const uint8_t* src,
+                                  size_t src_size,
+                                  std::vector<uint8_t>& dst) {
+    if (!src || src_size == 0) {
+        return false;
+    }
+    void* lzma_handle = shadowhook_dlopen("liblzma.so");
+    if (lzma_handle == nullptr) {
+        lzma_handle = shadowhook_dlopen("/apex/com.android.art/lib64/liblzma.so");
+    }
+    if (lzma_handle == nullptr) {
+        lzma_handle = shadowhook_dlopen("/system/lib64/liblzma.so");
+    }
+    if (lzma_handle == nullptr) {
+        return false;
+    }
+
+    using VoidFn = void (*)();
+    using ConstructFn = void (*)(void*, const SzAlloc*);
+    using FreeFn = void (*)(void*);
+    using CodeFn = int (*)(void*, uint8_t*, size_t*, const uint8_t*, size_t*, int, int, int*);
+    using FinishedFn = int (*)(const void*);
+
+    auto crc_init = reinterpret_cast<VoidFn>(shadowhook_dlsym_dynsym(lzma_handle, "CrcGenerateTable"));
+    auto crc64_init =
+        reinterpret_cast<VoidFn>(shadowhook_dlsym_dynsym(lzma_handle, "Crc64GenerateTable"));
+    auto construct =
+        reinterpret_cast<ConstructFn>(shadowhook_dlsym_dynsym(lzma_handle, "XzUnpacker_Construct"));
+    auto code = reinterpret_cast<CodeFn>(shadowhook_dlsym_dynsym(lzma_handle, "XzUnpacker_Code"));
+    auto free_fn =
+        reinterpret_cast<FreeFn>(shadowhook_dlsym_dynsym(lzma_handle, "XzUnpacker_Free"));
+    auto is_finished = reinterpret_cast<FinishedFn>(
+        shadowhook_dlsym_dynsym(lzma_handle, "XzUnpacker_IsStreamWasFinished"));
+
+    if (!construct || !code || !free_fn) {
+        shadowhook_dlclose(lzma_handle);
+        return false;
+    }
+
+    if (crc_init) crc_init();
+    if (crc64_init) crc64_init();
+
+    // Oversized aligned state buffer safely accommodates CXzUnpacker across Android 11–16.
+    alignas(16) uint8_t unpacker_state[4096];
+    std::memset(unpacker_state, 0, sizeof(unpacker_state));
+    const SzAlloc alloc{&SzMalloc, &SzFree};
+    construct(unpacker_state, &alloc);
+
+    dst.clear();
+    constexpr size_t kChunkBytes = 256 * 1024;
+    constexpr size_t kMaxDecompressedBytes = 16 * 1024 * 1024;
+
+    size_t src_pos = 0;
+    bool ok = false;
+    while (dst.size() < kMaxDecompressedBytes) {
+        const size_t old_size = dst.size();
+        dst.resize(old_size + kChunkBytes);
+
+        size_t out_len = kChunkBytes;
+        size_t in_len = src_size - src_pos;
+        int status = 0;
+        const int res = code(unpacker_state,
+                             dst.data() + old_size,
+                             &out_len,
+                             src + src_pos,
+                             &in_len,
+                             1 /* srcWasFinished */,
+                             0 /* CODER_FINISH_ANY */,
+                             &status);
+        dst.resize(old_size + out_len);
+        src_pos += in_len;
+
+        if (res != 0) {
+            ok = false;
+            break;
+        }
+        if ((is_finished && is_finished(unpacker_state) != 0) || status == 1) {
+            ok = !dst.empty();
+            break;
+        }
+        if (in_len == 0 && out_len == 0) {
+            ok = !dst.empty();
+            break;
+        }
+    }
+
+    free_fn(unpacker_state);
+    shadowhook_dlclose(lzma_handle);
+    return ok;
+}
+
+void IndexElf64Symbols(const uint8_t* elf,
+                       size_t elf_size,
+                       uintptr_t load_bias,
+                       LibArtSymbolIndex& out,
+                       std::vector<uint8_t>* debugdata_out) {
+    if (!elf || elf_size < sizeof(Elf64_Ehdr)) {
+        return;
+    }
+    const auto* ehdr = reinterpret_cast<const Elf64_Ehdr*>(elf);
+    if (std::memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0 || ehdr->e_ident[EI_CLASS] != ELFCLASS64) {
+        return;
+    }
+    if (ehdr->e_shoff == 0 || ehdr->e_shnum == 0 || ehdr->e_shentsize < sizeof(Elf64_Shdr)) {
+        return;
+    }
+    const uint64_t sh_table_end =
+        ehdr->e_shoff + static_cast<uint64_t>(ehdr->e_shnum) * ehdr->e_shentsize;
+    if (sh_table_end > elf_size || ehdr->e_shstrndx >= ehdr->e_shnum) {
+        return;
+    }
+
+    auto get_shdr = [&](uint16_t idx) -> const Elf64_Shdr* {
+        return reinterpret_cast<const Elf64_Shdr*>(elf + ehdr->e_shoff +
+                                                   static_cast<size_t>(idx) * ehdr->e_shentsize);
+    };
+
+    const Elf64_Shdr* shstr = get_shdr(ehdr->e_shstrndx);
+    if (shstr->sh_offset + shstr->sh_size > elf_size) {
+        return;
+    }
+    const char* shstrtab = reinterpret_cast<const char*>(elf + shstr->sh_offset);
+
+    auto index_symtab = [&](const Elf64_Shdr* sym_sec) {
+        if (!sym_sec || sym_sec->sh_entsize < sizeof(Elf64_Sym) ||
+            sym_sec->sh_link >= ehdr->e_shnum ||
+            sym_sec->sh_offset + sym_sec->sh_size > elf_size) {
+            return;
+        }
+        const Elf64_Shdr* str_sec = get_shdr(static_cast<uint16_t>(sym_sec->sh_link));
+        if (str_sec->sh_offset + str_sec->sh_size > elf_size) {
+            return;
+        }
+        const char* strtab = reinterpret_cast<const char*>(elf + str_sec->sh_offset);
+        const size_t strtab_size = static_cast<size_t>(str_sec->sh_size);
+        const size_t count = static_cast<size_t>(sym_sec->sh_size / sym_sec->sh_entsize);
+        for (size_t i = 0; i < count; ++i) {
+            const auto* sym = reinterpret_cast<const Elf64_Sym*>(
+                elf + sym_sec->sh_offset + i * sym_sec->sh_entsize);
+            if (sym->st_value == 0 || sym->st_name == 0 || sym->st_name >= strtab_size) {
+                continue;
+            }
+            const char* name_ptr = strtab + sym->st_name;
+            const size_t max_len = strtab_size - sym->st_name;
+            const void* nul = std::memchr(name_ptr, '\0', max_len);
+            if (!nul) {
+                continue;
+            }
+            const size_t name_len = static_cast<size_t>(static_cast<const char*>(nul) - name_ptr);
+            if (name_len == 0) {
+                continue;
+            }
+            std::string name(name_ptr, name_len);
+            const uintptr_t runtime_addr = load_bias + static_cast<uintptr_t>(sym->st_value);
+            if (out.exact_map.emplace(name, runtime_addr).second) {
+                out.symbols.emplace_back(std::move(name), runtime_addr);
+            }
+        }
+    };
+
+    for (uint16_t i = 0; i < ehdr->e_shnum; ++i) {
+        const Elf64_Shdr* sec = get_shdr(i);
+        if (sec->sh_type == SHT_DYNSYM || sec->sh_type == SHT_SYMTAB) {
+            index_symtab(sec);
+        } else if (debugdata_out != nullptr && sec->sh_name < shstr->sh_size &&
+                   sec->sh_offset + sec->sh_size <= elf_size) {
+            const char* sec_name = shstrtab + sec->sh_name;
+            if (std::strcmp(sec_name, ".gnu_debugdata") == 0) {
+                debugdata_out->assign(elf + sec->sh_offset, elf + sec->sh_offset + sec->sh_size);
+            }
+        }
+    }
+}
+
+void EnsureLibArtSymbolIndexLoadedLocked() {
+    if (g_libart_sym_index.loaded) {
+        return;
+    }
+    g_libart_sym_index.loaded = true;
+
+    struct FindArtCtx {
+        std::string path;
+        uintptr_t load_bias = 0;
+    } ctx;
+
+    ::dl_iterate_phdr(
+        [](struct dl_phdr_info* info, size_t, void* data) -> int {
+            auto* c = static_cast<FindArtCtx*>(data);
+            if (!info || !info->dlpi_name) return 0;
+            const std::string_view name(info->dlpi_name);
+            if (name == "libart.so" ||
+                (name.size() > 10 && name.substr(name.size() - 10) == "/libart.so")) {
+                c->path = std::string(name);
+                c->load_bias = static_cast<uintptr_t>(info->dlpi_addr);
+                return 1;
+            }
+            return 0;
+        },
+        &ctx);
+
+    if (ctx.path.empty()) {
+        return;
+    }
+    g_libart_sym_index.load_bias = ctx.load_bias;
+
+    std::ifstream ifs(ctx.path, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) {
+        return;
+    }
+    const std::streamsize sz = ifs.tellg();
+    if (sz <= 0 || sz > 64 * 1024 * 1024) {
+        return;
+    }
+    std::vector<uint8_t> elf_bytes(static_cast<size_t>(sz));
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(reinterpret_cast<char*>(elf_bytes.data()), sz)) {
+        return;
+    }
+
+    std::vector<uint8_t> debugdata_xz;
+    IndexElf64Symbols(elf_bytes.data(), elf_bytes.size(), ctx.load_bias, g_libart_sym_index,
+                      &debugdata_xz);
+
+    if (!debugdata_xz.empty()) {
+        std::vector<uint8_t> mini_elf;
+        if (DecompressXzViaSystemLiblzma(debugdata_xz.data(), debugdata_xz.size(), mini_elf)) {
+            IndexElf64Symbols(mini_elf.data(), mini_elf.size(), ctx.load_bias, g_libart_sym_index,
+                              nullptr);
+        }
+    }
+
+    Logger::Instance().Info(
+        "engine.shadowhook",
+        "indexed " + std::to_string(g_libart_sym_index.symbols.size()) +
+            " libart.so symbols (including .gnu_debugdata) from " + ctx.path);
+}
 
 LoadedModuleInfo MakeModuleFromPhdr(const struct dl_phdr_info* info) {
     LoadedModuleInfo mod;
@@ -103,7 +368,7 @@ Status ShadowHookByteHookBackend::Initialize() {
 #if defined(__ANDROID__)
 #if defined(DAINSLEIF_HAVE_SHADOWHOOK)
     if (!shadowhook_ready_) {
-        const int rc = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+        const int rc = shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
         if (rc == SHADOWHOOK_ERRNO_OK) {
             shadowhook_ready_ = true;
             Logger::Instance().Info("engine.shadowhook",
@@ -154,6 +419,7 @@ void ShadowHookByteHookBackend::Shutdown() noexcept {
             g_libart_shadowhook_handle = nullptr;
         }
         g_art_target_to_stub.clear();
+        g_libart_sym_index = LibArtSymbolIndex{};
     }
 #endif
     shadowhook_ready_ = false;
@@ -295,10 +561,9 @@ void* ShadowHookByteHookBackend::ResolveSymbol(const LoadedModuleInfo& module,
                 addr = shadowhook_dlsym_symtab(handle, sym.c_str());
             }
             shadowhook_dlclose(handle);
-            if (addr != nullptr) {
-                return addr;
-            }
+            return addr;
         }
+        return nullptr;
     }
 #endif
     if (!target_lib.empty()) {
@@ -428,8 +693,15 @@ void* ShadowHookByteHookBackend::InlineHookAddressForArt(void* target, void* rep
 #if defined(__ANDROID__) && defined(DAINSLEIF_HAVE_SHADOWHOOK)
     if (!target || !replacement) return nullptr;
     void* orig = nullptr;
-    void* stub = shadowhook_hook_func_addr(target, replacement, &orig);
+    void* stub = shadowhook_hook_sym_addr(target, replacement, &orig);
     if (stub == nullptr) {
+        stub = shadowhook_hook_func_addr(target, replacement, &orig);
+    }
+    if (stub == nullptr) {
+        Logger::Instance().Warn(
+            "engine.shadowhook",
+            std::string("InlineHookAddressForArt failed: ") +
+                shadowhook_to_errmsg(shadowhook_get_errno()));
         return nullptr;
     }
     std::lock_guard<std::mutex> lock(g_art_stub_mu);
@@ -467,17 +739,65 @@ void* ShadowHookByteHookBackend::ResolveArtSymbol(std::string_view symbol_name) 
     if (g_libart_shadowhook_handle == nullptr) {
         g_libart_shadowhook_handle = shadowhook_dlopen("libart.so");
     }
-    if (g_libart_shadowhook_handle == nullptr) {
+
+    auto resolve_exact = [&](std::string_view sym_view) -> void* {
+        const std::string sym(sym_view);
+        if (g_libart_shadowhook_handle != nullptr) {
+            void* addr = shadowhook_dlsym_symtab(g_libart_shadowhook_handle, sym.c_str());
+            if (addr == nullptr) {
+                addr = shadowhook_dlsym_dynsym(g_libart_shadowhook_handle, sym.c_str());
+            }
+            if (addr != nullptr) {
+                return addr;
+            }
+        }
+        EnsureLibArtSymbolIndexLoadedLocked();
+        auto it = g_libart_sym_index.exact_map.find(sym);
+        if (it != g_libart_sym_index.exact_map.end()) {
+            return reinterpret_cast<void*>(it->second);
+        }
         return nullptr;
+    };
+
+    if (void* addr = resolve_exact(symbol_name); addr != nullptr) {
+        return addr;
     }
-    const std::string sym(symbol_name);
-    void* addr = shadowhook_dlsym_symtab(g_libart_shadowhook_handle, sym.c_str());
-    if (addr == nullptr) {
-        addr = shadowhook_dlsym_dynsym(g_libart_shadowhook_handle, sym.c_str());
+
+    // Android 15 (API 35) & Android 16 (API 36) ART compatibility alias:
+    // JitCodeCache::GarbageCollectCache(Thread*) was renamed to JitCodeCache::DoCollection(Thread*)
+    // with the identical C++ method signature.
+    if (symbol_name == "_ZN3art3jit12JitCodeCache19GarbageCollectCacheEPNS_6ThreadE") {
+        void* alias = resolve_exact("_ZN3art3jit12JitCodeCache12DoCollectionEPNS_6ThreadE");
+        if (alias != nullptr) {
+            Logger::Instance().Info(
+                "engine.shadowhook",
+                "mapped Android 15+ ART symbol GarbageCollectCache -> DoCollection");
+            return alias;
+        }
     }
-    return addr;
+    return nullptr;
 #else
     (void)symbol_name;
+    return nullptr;
+#endif
+}
+
+void* ShadowHookByteHookBackend::ResolveArtSymbolPrefix(std::string_view symbol_prefix) {
+#if defined(__ANDROID__) && defined(DAINSLEIF_HAVE_SHADOWHOOK)
+    if (symbol_prefix.empty()) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(g_art_stub_mu);
+    EnsureLibArtSymbolIndexLoadedLocked();
+    for (const auto& [name, addr] : g_libart_sym_index.symbols) {
+        if (name.size() >= symbol_prefix.size() &&
+            std::memcmp(name.data(), symbol_prefix.data(), symbol_prefix.size()) == 0) {
+            return reinterpret_cast<void*>(addr);
+        }
+    }
+    return nullptr;
+#else
+    (void)symbol_prefix;
     return nullptr;
 #endif
 }

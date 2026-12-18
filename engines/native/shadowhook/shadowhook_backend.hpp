@@ -37,10 +37,11 @@ public:
     void StopModuleMonitor() noexcept override;
 
     // Low-level helper exported for LSPlant ART engine on Android (reuses ShadowHook inline
-    // hooker and symtab resolver without pulling in Dobby or extra ELF parsers).
+    // hooker and symtab/.gnu_debugdata resolver without pulling in Dobby).
     static void* InlineHookAddressForArt(void* target, void* replacement);
     static bool InlineUnhookAddressForArt(void* target);
     static void* ResolveArtSymbol(std::string_view symbol_name);
+    static void* ResolveArtSymbolPrefix(std::string_view symbol_prefix);
 
 private:
     mutable std::mutex mu_;

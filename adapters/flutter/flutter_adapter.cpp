@@ -3,11 +3,68 @@
 
 #include "adapters/flutter/flutter_adapter.hpp"
 
+#include <cstdio>
+#include <fstream>
+
 #include "core/logging/logger.hpp"
 #include "tls_providers/boringssl/boringssl_provider.hpp"
 #include "tls_providers/provider_api/tls_provider.hpp"
 
 namespace dainsleif {
+
+namespace {
+
+bool mod_contains_span(const LoadedModuleInfo& mod, uintptr_t ptr, size_t len) noexcept {
+    if (mod.base_address == 0 || mod.mapped_size == 0 || len == 0) {
+        return false;
+    }
+    return ptr >= mod.base_address && (ptr - mod.base_address) <= mod.mapped_size;
+}
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+struct ExecSegment {
+    uintptr_t start = 0;
+    size_t size = 0;
+};
+
+// Reads /proc/self/maps and returns ONLY readable+executable (r-xp) regions belonging
+// to `mod` so we NEVER fault on PROT_NONE (---p) guard gaps between ELF PT_LOAD segments.
+std::vector<ExecSegment> FindReadableExecSegments(const LoadedModuleInfo& mod) {
+    std::vector<ExecSegment> segs;
+    std::ifstream ifs("/proc/self/maps");
+    if (!ifs.is_open()) {
+        return segs;
+    }
+    const uintptr_t mod_end = mod.base_address + mod.mapped_size;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        unsigned long long start = 0;
+        unsigned long long end = 0;
+        char perms[8] = {};
+        if (std::sscanf(line.c_str(), "%llx-%llx %7s", &start, &end, perms) != 3) {
+            continue;
+        }
+        if (perms[0] != 'r' || perms[2] != 'x' || end <= start) {
+            continue;
+        }
+        const bool in_range =
+            (mod.base_address != 0 && mod.mapped_size != 0 &&
+             static_cast<uintptr_t>(start) >= mod.base_address &&
+             static_cast<uintptr_t>(end) <= mod_end);
+        const bool name_match =
+            (!mod.soname.empty() && line.find(mod.soname) != std::string::npos);
+        if (in_range || name_match) {
+            const size_t len = static_cast<size_t>(end - start);
+            if (len <= 32U * 1024U * 1024U) {
+                segs.push_back(ExecSegment{static_cast<uintptr_t>(start), len});
+            }
+        }
+    }
+    return segs;
+}
+#endif
+
+}  // namespace
 
 const std::vector<FlutterArm64Signature>& FlutterAdapter::BuiltInArm64Signatures() {
     static const std::vector<FlutterArm64Signature> kSignatures = {
@@ -140,7 +197,11 @@ Status FlutterAdapter::TryAttachFlutterModule(const LoadedModuleInfo& module,
                              "ambiguous Flutter BoringSSL pattern match (safe skip)");
     }
 
-    void* target_addr = reinterpret_cast<void*>(module.base_address + match.offset);
+    const uintptr_t base_ptr = reinterpret_cast<uintptr_t>(exec_bytes.data());
+    void* target_addr = reinterpret_cast<void*>(
+        (base_ptr != 0 && mod_contains_span(module, base_ptr, exec_bytes.size()))
+            ? (base_ptr + match.offset)
+            : (module.base_address + match.offset));
     TlsProviderContext tctx{ctx.package_name, ctx.policy_engine, native_engine, ctx.diagnostics};
     Status st = bssl->AttachVerifyEntrypointByAddress(
         module, "flutter:" + match.signature_id, target_addr,
@@ -186,13 +247,15 @@ Status FlutterAdapter::Activate(const AdapterContext& ctx) {
                 return;
             }
 #if defined(__ANDROID__) && defined(__aarch64__)
-            // Scan mapped executable range of libflutter.so (bounded defensively).
-            const size_t scan_limit = mod.mapped_size < (32U * 1024U * 1024U)
-                                          ? mod.mapped_size
-                                          : (32U * 1024U * 1024U);
-            std::span<const uint8_t> mem(reinterpret_cast<const uint8_t*>(mod.base_address),
-                                         scan_limit);
-            (void)TryAttachFlutterModule(mod, mem, ctx_copy);
+            // Scan ONLY readable+executable (r-xp) segments of libflutter.so from /proc/self/maps
+            // to avoid SIGSEGV on PROT_NONE (---p) guard pages between ELF PT_LOAD segments.
+            const auto exec_segs = FindReadableExecSegments(mod);
+            for (const auto& seg : exec_segs) {
+                std::span<const uint8_t> mem(reinterpret_cast<const uint8_t*>(seg.start), seg.size);
+                if (TryAttachFlutterModule(mod, mem, ctx_copy).ok()) {
+                    break;
+                }
+            }
 #else
             // On host tests, TryAttachFlutterModule is invoked directly with test buffers.
             (void)this;

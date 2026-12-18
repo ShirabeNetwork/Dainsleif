@@ -27,6 +27,7 @@ public:
     // Canonical Java method specs targeted by this adapter.
     static JavaMethodSpec VerifyChainSpec();
     static JavaMethodSpec CheckTrustedRecursiveSpec();
+    static JavaMethodSpec NetworkSecurityCheckPinsSpec();
 
 private:
     mutable std::mutex mu_;

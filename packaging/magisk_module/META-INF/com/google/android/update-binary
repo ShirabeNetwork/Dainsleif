@@ -1,14 +1,17 @@
 #!/sbin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Standard Magisk module installer bootstrapper.
+# Official Magisk module_installer.sh compatible update-binary.
 
 umask 022
+
+ui_print() {
+    printf '%s\n' "$1"
+}
+
 OUTFD="$2"
 ZIPFILE="$3"
 
-ui_print() {
-    printf 'ui_print %s\nui_print\n' "$1" >> "/proc/self/fd/$OUTFD"
-}
+mount /data 2>/dev/null || true
 
 if [ ! -f /data/adb/magisk/util_functions.sh ]; then
     ui_print "! Magisk util_functions.sh not found. Flash via Magisk Manager or KernelSU."

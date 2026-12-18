@@ -14,14 +14,13 @@ std::vector<std::string> RequiredArtSymbolsForApiLevel(int32_t android_api_level
     std::vector<std::string> symbols = {
         "_ZN3art9ArtMethod12PrettyMethodEb",
         "_ZN3art6Thread14CurrentFromGdbEv",
-        "_ZN3art11ClassLinker37MakeInitializedClassesVisiblyInitializedEPNS_6ThreadEb",
+        "_ZN3art11ClassLinker40MakeInitializedClassesVisiblyInitializedEPNS_6ThreadEb",
     };
 
     if (android_api_level >= 35) {
-        // Android 15 (API 35) & Android 16 (API 36) JIT / deoptimization entrypoints
-        // tracked by LSPlant's API 35/36 adaptation branch.
+        // Android 15 (API 35) & Android 16 (API 36) JIT deoptimization entrypoint
+        // verified on live Android 15 arm64-v8a libart.so.
         symbols.push_back("_ZN3art3jit12JitCodeCache18MoveObsoleteMethodEPNS_9ArtMethodES3_");
-        symbols.push_back("_ZN3art15Instrumentation26UpdateMethodsCodeForJavaDebuggableEPNS_9ArtMethodEPKv");
     }
     if (android_api_level >= 36) {
         // Android 16 (API 36) additional ArtMethod / Runtime verification probe.

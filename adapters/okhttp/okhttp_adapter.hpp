@@ -25,6 +25,7 @@ public:
     Status Deactivate() noexcept override;
 
     static JavaMethodSpec CheckListSpec();
+    static JavaMethodSpec CheckArraySpec();
     static JavaMethodSpec CheckKotlinSpec();
 
 private:

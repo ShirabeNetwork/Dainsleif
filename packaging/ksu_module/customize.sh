@@ -98,5 +98,20 @@ if [ -d "$MOD_DIR/zygisk" ]; then
     done
 fi
 
+# Stage matching 64-bit runtime shared libraries into system/lib64 so Zygote & Companion resolve DT_NEEDED cleanly.
+TARGET_ABI_DIR=""
+case "$DEVICE_ARCH" in
+    arm64) TARGET_ABI_DIR="$MOD_DIR/lib/arm64-v8a" ;;
+    x64) TARGET_ABI_DIR="$MOD_DIR/lib/x86_64" ;;
+esac
+if [ -n "$TARGET_ABI_DIR" ] && [ -d "$TARGET_ABI_DIR" ]; then
+    mkdir -p "$MOD_DIR/system/lib64"
+    for dainsleif_dep in "$TARGET_ABI_DIR"/*.so; do
+        [ -f "$dainsleif_dep" ] || continue
+        cp -f "$dainsleif_dep" "$MOD_DIR/system/lib64/"
+        chmod 0644 "$MOD_DIR/system/lib64/$(basename "$dainsleif_dep")"
+    done
+fi
+
 dainsleif_print "- Installation complete. Place authorized CA files in $DATA_DIR/cacerts/"
 dainsleif_print "  and explicit target policy in $DATA_DIR/config.json (mode 0600, root:root)."

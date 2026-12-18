@@ -1,8 +1,12 @@
 # Dainsleif
 
-> **Status**: MVP Implementation Complete (Milestones 1–7 delivered; Host C++20 ASan/UBSan + Android NDK `arm64-v8a` / `x86_64` + 16 KB ELF Page Alignment + `shellcheck` + E2E CI verified).  
-> **License**: Unmodified **GNU GPLv3** (standalone non-commercial open-source project completely decoupled from commercial/desktop products).  
-> **Compliance**: Authorized and owned test applications only — read [SECURITY_AND_COMPLIANCE.md](SECURITY_AND_COMPLIANCE.md) before use.
+> [!WARNING]
+> **EXPERIMENTAL / WORK IN PROGRESS (WIP)**
+>
+> Dainsleif is under active development and live Android 15/16 verification. Interfaces, module packaging, and adapter coverage may change without notice. **Do not use in production or on daily-driver devices** until exhaustive end-to-end validation is complete.
+
+- **License**: Unmodified **GNU GPLv3** (standalone non-commercial open-source project completely decoupled from commercial/desktop products).
+- **Compliance**: Authorized and owned test applications only — read [SECURITY_AND_COMPLIANCE.md](SECURITY_AND_COMPLIANCE.md) before use.
 
 ## Overview
 
@@ -17,9 +21,9 @@
 | Layer | Directory | Highlights |
 | :--- | :--- | :--- |
 | **Shared Core** | `core/` | `libdainsleif_core.so` (C++20): lifecycle state machine, strict config parser/validator, SHA-256 constant-time policy engine, diagnostics, fail-safe isolation & emergency rollback |
-| **Hook Engines** | `engines/` | Native Engine (`ShadowHook 2.0.1` Inline + `ByteHook 1.1.2` PLT, lazy `dlopen` monitor, per-module multi-instance isolation & thread-local re-entrancy guard); ART Engine (`LSPlant 6.4` with Android 15/16 API 35/36 symbol probing & safe degradation) |
+| **Hook Engines** | `engines/` | Native Engine (`ShadowHook 2.0.1` Inline + `ByteHook 1.1.2` PLT, lazy `dlopen` monitor, per-module multi-instance isolation & thread-local re-entrancy guard); ART Engine (`LSPlant 6.4` with Android 15/16 `.gnu_debugdata` symbol/prefix resolution, `JitCodeCache::DoCollection` mapping, in-memory JNI trampoline DEX, deferred app-`ClassLoader` hooking & safe degradation) |
 | **Native TLS Foundation** | `tls_providers/` | Stable compile-time `DainsleifTlsProvider` SPI; official Tier 1 `BoringSSL` & `OpenSSL` providers; community examples for `wolfSSL`, `LibreSSL`, and `mbedTLS` |
-| **Backend Adapters** | `adapters/` | **Tier 1**: Conscrypt (`TrustManagerImpl`), OkHttp/Retrofit/React Native (`CertificatePinner`), Official Android `libcronet` (`X509Util` + BoringSSL reuse). **Tier 2 (Best-Effort)**: Flutter (`libflutter.so` ARM64-first pattern matching), `.NET MAUI`, WebView (`isolatedProcess` guard) |
+| **Backend Adapters** | `adapters/` | **Tier 1**: Conscrypt (`TrustManagerImpl` + `NetworkSecurityTrustManager.checkPins`), OkHttp/Retrofit/React Native (`CertificatePinner` `check` / `check$okhttp`), Official Android `libcronet` (`X509Util` + `CronetEngine.Builder.addPublicKeyPins` + BoringSSL reuse). **Tier 2 (Best-Effort)**: Flutter (`libflutter.so` ARM64-first `r-xp` pattern matching), `.NET MAUI`, WebView (`isolatedProcess` guard) |
 | **Dual Loaders** | `loaders/` | **Root**: `libdainsleif_zygisk.so` (Zygisk API v4 + Root Companion framed Unix Socket IPC with `SO_PEERCRED`, symlink/permission checks, least-privilege package filtering, `isolatedProcess` pre-delivery). **Non-Root**: `libdainsleif_embedded.so` (`JNI_OnLoad`, APK asset / controlled directory loader, optional constructor) |
 | **Layer 0 & Packaging** | `packaging/` | KernelSU/ZygiskNext & Magisk modules (`id=dainsleif`) with Android 14–16 APEX CA mount (`/apex/com.android.conscrypt/cacerts`) + legacy CA fallback; zero-dependency Python 3 Non-Root APK Patcher (`dainsleif_patcher.py`) with domain-scoped `network_security_config.xml`, 16 KB ZIP `.so` alignment, and commercial packer refusal |
 | **Tests & CI** | `tests/`, `.github/workflows/` | Host C++20 ASan/UBSan unit & E2E suites, Layer 0 shell script tests + `shellcheck`, APK Patcher Python tests, Zero-MITM compliance audit, Android Demo App regression matrix (`tests/android_demo/`), and `x86_64` AVD regression workflow |
@@ -63,6 +67,12 @@ sh tests/module_scripts_test.sh
 python3 tests/packaging_tests.py -v
 python3 tests/verify_demo_and_compliance.py
 ```
+
+## Known Limitations & Out-of-Scope
+
+- **HTTP/3 (QUIC) is NOT supported**: There is currently no clean, stable MITM interception workflow for QUIC / HTTP/3 on Android. External debugging proxies must negotiate or fall back to **HTTP/2 or HTTP/1.1 over TLS/TCP** (for example by blocking UDP/443 on the test network/proxy).
+- **Commercial Packers / Integrity Bypass**: Commercial obfuscation/anti-tamper shells, Play Integrity / SafetyNet bypass, Xamarin legacy runtime, and heavily modified symbol-stripped proprietary TLS/Cronet forks are explicitly out of scope.
+- **Flutter ARM64 Signatures**: `libflutter.so` symbol-less BoringSSL offset matching is Tier 2 best-effort and depends on the specific Flutter engine build; unmatched versions degrade safely without crashing.
 
 ## Documents
 

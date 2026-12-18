@@ -13,6 +13,37 @@ VERSION="${DAINSLEIF_VERSION:-v0.1.0}"
 
 mkdir -p "$OUT_DIR"
 
+copy_abi_libs() {
+    abi="$1"
+    build_dir="$2"
+    stage_dir="$3"
+    if [ -f "$build_dir/loaders/libdainsleif_zygisk.so" ]; then
+        cp "$build_dir/loaders/libdainsleif_zygisk.so" "$stage_dir/zygisk/${abi}.so"
+    fi
+    mkdir -p "$stage_dir/lib/$abi"
+    if [ -f "$build_dir/core/libdainsleif_core.so" ]; then
+        cp "$build_dir/core/libdainsleif_core.so" "$stage_dir/lib/$abi/libdainsleif_core.so"
+    fi
+    for dep_pair in \
+        "SHADOWHOOK:shadowhook" \
+        "BYTEHOOK:bytehook" \
+        "LSPLANT:lsplant"
+    do
+        pkg="${dep_pair%%:*}"
+        mod="${dep_pair##*:}"
+        dep_so="$build_dir/_prefab_cache/$pkg/prefab/modules/$mod/libs/android.$abi/lib${mod}.so"
+        if [ -f "$dep_so" ]; then
+            cp "$dep_so" "$stage_dir/lib/$abi/lib${mod}.so"
+        fi
+    done
+    # ShadowHook 2.0.1 requires libshadowhook_nothing.so on the linker path at runtime
+    # to probe Android 14-16 linker64 soinfo offsets during shadowhook_init().
+    sh_nothing="$build_dir/_prefab_cache/SHADOWHOOK/jni/$abi/libshadowhook_nothing.so"
+    if [ -f "$sh_nothing" ]; then
+        cp "$sh_nothing" "$stage_dir/lib/$abi/libshadowhook_nothing.so"
+    fi
+}
+
 build_variant() {
     variant_name="$1"
     src_dir="$2"
@@ -22,20 +53,8 @@ build_variant() {
     cp -R "$src_dir"/. "$stage_dir"/
     mkdir -p "$stage_dir/zygisk"
 
-    if [ -f "$ARM64_BUILD/loaders/libdainsleif_zygisk.so" ]; then
-        cp "$ARM64_BUILD/loaders/libdainsleif_zygisk.so" "$stage_dir/zygisk/arm64-v8a.so"
-    fi
-    if [ -f "$X86_64_BUILD/loaders/libdainsleif_zygisk.so" ]; then
-        cp "$X86_64_BUILD/loaders/libdainsleif_zygisk.so" "$stage_dir/zygisk/x86_64.so"
-    fi
-    if [ -f "$ARM64_BUILD/core/libdainsleif_core.so" ]; then
-        mkdir -p "$stage_dir/lib/arm64-v8a"
-        cp "$ARM64_BUILD/core/libdainsleif_core.so" "$stage_dir/lib/arm64-v8a/libdainsleif_core.so"
-    fi
-    if [ -f "$X86_64_BUILD/core/libdainsleif_core.so" ]; then
-        mkdir -p "$stage_dir/lib/x86_64"
-        cp "$X86_64_BUILD/core/libdainsleif_core.so" "$stage_dir/lib/x86_64/libdainsleif_core.so"
-    fi
+    copy_abi_libs "arm64-v8a" "$ARM64_BUILD" "$stage_dir"
+    copy_abi_libs "x86_64" "$X86_64_BUILD" "$stage_dir"
 
     rm -f "$zip_out"
     (
