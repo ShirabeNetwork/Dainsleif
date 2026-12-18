@@ -112,7 +112,7 @@ Status ShadowHookByteHookBackend::Initialize() {
         } else {
             Logger::Instance().Warn("engine.shadowhook",
                                     std::string("ShadowHook init failed: ") +
-                                        shadowhook_to_errmsg(shadowhook_get_init_errno()));
+                                        shadowhook_to_errmsg(shadowhook_get_errno()));
         }
     }
 #endif
