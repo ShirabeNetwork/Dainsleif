@@ -45,3 +45,20 @@ if(TARGET dainsleif_adapters)
     )
     add_test(NAME dainsleif_adapters_tests COMMAND dainsleif_adapters_tests)
 endif()
+
+if(TARGET dainsleif_embedded_core)
+    add_executable(dainsleif_loaders_tests
+        loaders_tests.cpp
+    )
+    target_link_libraries(dainsleif_loaders_tests PRIVATE
+        dainsleif_embedded_core
+        dainsleif_zygisk_core
+        dainsleif_loader_common
+        dainsleif_adapters
+        dainsleif_tls_providers
+        dainsleif_engines
+        dainsleif_core
+        dainsleif_build_options
+    )
+    add_test(NAME dainsleif_loaders_tests COMMAND dainsleif_loaders_tests)
+endif()
