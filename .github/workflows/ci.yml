@@ -9,7 +9,7 @@ on:
 
 jobs:
   host-cpp-tests:
-    name: Host C++20 Build & Tests (Linux + Sanitizers)
+    name: Host C++20 Build & Tests (Linux + Sanitizers + E2E)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +25,8 @@ jobs:
       - name: Build
         run: cmake --build build-host -j"$(nproc)"
 
-      - name: Run CTest
-        run: ctest --test-dir build-host --output-on-failure
+      - name: Run CTest (Core, Engines, TLS Providers, Adapters, Loaders, E2E)
+        run: ctest --test-dir build-host --output-on-failure --verbose
 
   android-ndk-build:
     name: Android NDK Build & 16 KB ELF Alignment (${{ matrix.abi }})
@@ -61,28 +61,37 @@ jobs:
       - name: Build Android Targets (${{ matrix.abi }})
         run: cmake --build "build-android-${{ matrix.abi }}" -j"$(nproc)"
 
-      - name: Verify 16 KB ELF Page Alignment (PT_LOAD Align == 0x4000)
+      - name: Verify All Expected Shared Libraries & 16 KB ELF Page Alignment
         run: |
           set -euo pipefail
-          FOUND=0
-          while IFS= read -r -d '' sofile; do
-            FOUND=1
-            echo "Checking ELF alignment for: $sofile"
+          EXPECTED="core/libdainsleif_core.so loaders/libdainsleif_zygisk.so loaders/libdainsleif_embedded.so"
+          for rel in $EXPECTED; do
+            sofile="build-android-${{ matrix.abi }}/$rel"
+            if [ ! -f "$sofile" ]; then
+              echo "ERROR: Missing expected shared library: $sofile"
+              exit 1
+            fi
+            echo "Checking ELF 16 KB alignment for: $sofile"
             readelf -lW "$sofile" | grep 'LOAD'
             ALIGN_BAD=$(readelf -lW "$sofile" | awk '$1 == "LOAD" { align=$NF; if (align != "0x4000" && align != "0x10000") print align }')
             if [ -n "$ALIGN_BAD" ]; then
               echo "ERROR: $sofile has PT_LOAD alignment not >= 16 KB: $ALIGN_BAD"
               exit 1
             fi
-          done < <(find "build-android-${{ matrix.abi }}" -maxdepth 3 -name 'libdainsleif*.so' -print0)
-          if [ "$FOUND" -eq 0 ]; then
-            echo "ERROR: No libdainsleif*.so produced!"
-            exit 1
-          fi
+          done
           echo "All produced shared libraries meet 16 KB ELF page alignment."
 
+      - name: Upload Built Native Artifacts (${{ matrix.abi }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: dainsleif-android-${{ matrix.abi }}
+          path: |
+            build-android-${{ matrix.abi }}/core/libdainsleif_core.so
+            build-android-${{ matrix.abi }}/loaders/libdainsleif_zygisk.so
+            build-android-${{ matrix.abi }}/loaders/libdainsleif_embedded.so
+
   packaging-and-shellcheck:
-    name: Layer 0 Scripts (shellcheck) & APK Patcher Tests
+    name: Layer 0 Scripts (shellcheck), APK Patcher & Compliance Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,4 +115,36 @@ jobs:
         run: sh tests/module_scripts_test.sh
 
       - name: Run Non-Root APK Patcher Python unit tests
-        run: python3 -m unittest -v tests/packaging_tests.py
+        run: python3 tests/packaging_tests.py -v
+
+      - name: Run Demo App Matrix Structure & Zero-MITM Compliance Audit
+        run: python3 tests/verify_demo_and_compliance.py
+
+  package-root-modules:
+    name: Assemble & Verify KernelSU / Magisk Flashable Modules
+    runs-on: ubuntu-latest
+    needs: [ android-ndk-build, packaging-and-shellcheck ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download arm64-v8a artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dainsleif-android-arm64-v8a
+          path: build-android-arm64-v8a
+
+      - name: Download x86_64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dainsleif-android-x86_64
+          path: build-android-x86_64
+
+      - name: Assemble KernelSU & Magisk Module Archives
+        run: |
+          sh packaging/build_root_modules.sh
+          ls -lh packaging/dist/
+          unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip
+          unzip -l packaging/dist/dainsleif-magisk-v0.1.0.zip
+          unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip | grep -q "zygisk/arm64-v8a.so"
+          unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip | grep -q "zygisk/x86_64.so"
+          unzip -l packaging/dist/dainsleif-magisk-v0.1.0.zip | grep -q "META-INF/com/google/android/update-binary"

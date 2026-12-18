@@ -1,0 +1,53 @@
+name: Android x86_64 AVD Regression Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: "Android AVD API Level (34 or 35)"
+        required: false
+        default: "35"
+  schedule:
+    # Weekly regression run against Android x86_64 emulator
+    - cron: "0 4 * * 0"
+
+jobs:
+  avd-x86_64-regression:
+    name: Android x86_64 AVD Regression (API ${{ inputs.api_level || '35' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable KVM for hardware-accelerated x86_64 AVD
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Verify Demo App Build (x86_64 + arm64-v8a + 16 KB packaging)
+        working-directory: tests/android_demo
+        run: gradle assembleDebug assembleDebugAndroidTest --no-daemon
+
+      - name: Run Dainsleif Instrumented Regression Matrix on x86_64 AVD
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level || '35' }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: tests/android_demo
+          script: gradle connectedDebugAndroidTest --no-daemon

@@ -1,28 +1,77 @@
 # Dainsleif
 
-> **Status**: Planning / Architecture Specification Only (**Post-1.0** — scheduled to start after the first stable 1.0 desktop release).  
-> **Visibility**: Private during planning; open-source license: **GNU GPLv3** (unmodified, standalone project completely decoupled from commercial/desktop products).  
-> **Code Status**: No implementation code yet.
+> **Status**: MVP Implementation Complete (Milestones 1–7 delivered; Host C++20 ASan/UBSan + Android NDK `arm64-v8a` / `x86_64` + 16 KB ELF Page Alignment + `shellcheck` + E2E CI verified).  
+> **License**: Unmodified **GNU GPLv3** (standalone non-commercial open-source project completely decoupled from commercial/desktop products).  
+> **Compliance**: Authorized and owned test applications only — read [SECURITY_AND_COMPLIANCE.md](SECURITY_AND_COMPLIANCE.md) before use.
 
 ## Overview
 
-**Dainsleif** (`libdainsleif_core.so`, Magisk/KernelSU module `dainsleif`) is a planned standalone, modular, lightweight Android TLS trust-policy testing toolkit supporting both **Root** and **Non-Root** environments.
+**Dainsleif** (`libdainsleif_core.so`, Zygisk/KernelSU/Magisk module `dainsleif`, Non-Root loader `libdainsleif_embedded.so`) is a standalone, modular, lightweight Android TLS trust-policy testing toolkit supporting both **Root** and **Non-Root** environments.
 
-It does **not** embed a MITM proxy and does **not** forward or decrypt network traffic itself. It focuses strictly on controlled TLS trust-policy testing and backend-specific adapters for **owned and explicitly authorized test applications**, working alongside external proxies.
+- **Zero MITM / Zero Proxy**: Dainsleif does **not** embed a MITM proxy and does **not** forward, intercept, or decrypt network traffic itself. It strictly manages controlled certificate trust injection and selective SSL unpinning for explicitly authorized test targets.
+- **Secure-by-Default**: Preserves platform default TLS verification everywhere outside explicit target rules (`package_name` + scoped `allowed_domains` + explicit `trusted_cas` / `allowed_spki_sha256`). Wildcard packages, bare/TLD wildcard domains, and global trust-all overrides are rejected at parse and policy evaluation time.
+- **Compile-Time Extensibility Only**: Third-party TLS stacks (`wolfSSL` / `LibreSSL` / `mbedTLS`) extend Dainsleif through the compile-time `DainsleifTlsProvider` SPI. Runtime loading of external `.so` plugins is strictly prohibited.
+
+## Implemented Architecture
+
+| Layer | Directory | Highlights |
+| :--- | :--- | :--- |
+| **Shared Core** | `core/` | `libdainsleif_core.so` (C++20): lifecycle state machine, strict config parser/validator, SHA-256 constant-time policy engine, diagnostics, fail-safe isolation & emergency rollback |
+| **Hook Engines** | `engines/` | Native Engine (`ShadowHook 2.0.1` Inline + `ByteHook 1.1.2` PLT, lazy `dlopen` monitor, per-module multi-instance isolation & thread-local re-entrancy guard); ART Engine (`LSPlant 6.4` with Android 15/16 API 35/36 symbol probing & safe degradation) |
+| **Native TLS Foundation** | `tls_providers/` | Stable compile-time `DainsleifTlsProvider` SPI; official Tier 1 `BoringSSL` & `OpenSSL` providers; community examples for `wolfSSL`, `LibreSSL`, and `mbedTLS` |
+| **Backend Adapters** | `adapters/` | **Tier 1**: Conscrypt (`TrustManagerImpl`), OkHttp/Retrofit/React Native (`CertificatePinner`), Official Android `libcronet` (`X509Util` + BoringSSL reuse). **Tier 2 (Best-Effort)**: Flutter (`libflutter.so` ARM64-first pattern matching), `.NET MAUI`, WebView (`isolatedProcess` guard) |
+| **Dual Loaders** | `loaders/` | **Root**: `libdainsleif_zygisk.so` (Zygisk API v4 + Root Companion framed Unix Socket IPC with `SO_PEERCRED`, symlink/permission checks, least-privilege package filtering, `isolatedProcess` pre-delivery). **Non-Root**: `libdainsleif_embedded.so` (`JNI_OnLoad`, APK asset / controlled directory loader, optional constructor) |
+| **Layer 0 & Packaging** | `packaging/` | KernelSU/ZygiskNext & Magisk modules (`id=dainsleif`) with Android 14–16 APEX CA mount (`/apex/com.android.conscrypt/cacerts`) + legacy CA fallback; zero-dependency Python 3 Non-Root APK Patcher (`dainsleif_patcher.py`) with domain-scoped `network_security_config.xml`, 16 KB ZIP `.so` alignment, and commercial packer refusal |
+| **Tests & CI** | `tests/`, `.github/workflows/` | Host C++20 ASan/UBSan unit & E2E suites, Layer 0 shell script tests + `shellcheck`, APK Patcher Python tests, Zero-MITM compliance audit, Android Demo App regression matrix (`tests/android_demo/`), and `x86_64` AVD regression workflow |
+
+## Building & Testing
+
+### Host C++20 Build & Full Test Suite (ASan/UBSan)
+
+```bash
+cmake -S . -B build-host \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DDAINSLEIF_BUILD_TESTS=ON \
+  -DDAINSLEIF_BUILD_COMMUNITY_EXAMPLES=ON \
+  -DDAINSLEIF_ENABLE_SANITIZERS=ON
+cmake --build build-host -j
+ctest --test-dir build-host --output-on-failure
+```
+
+### Android NDK Build (`arm64-v8a` & `x86_64`, 16 KB ELF Page Alignment)
+
+```bash
+for ABI in arm64-v8a x86_64; do
+  cmake -S . -B "build-android-${ABI}" \
+    -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="${ABI}" \
+    -DANDROID_PLATFORM=android-29 \
+    -DANDROID_STL=c++_static \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DDAINSLEIF_BUILD_TESTS=OFF
+  cmake --build "build-android-${ABI}" -j
+done
+
+# Assemble flashable KernelSU / Magisk modules (packaging/dist/)
+sh packaging/build_root_modules.sh
+```
+
+### Layer 0 Script, APK Patcher & Compliance Tests
+
+```bash
+sh tests/module_scripts_test.sh
+python3 tests/packaging_tests.py -v
+python3 tests/verify_demo_and_compliance.py
+```
 
 ## Documents
 
-- [Architecture & Feasibility Plan (`docs/architecture-plan.md`)](docs/architecture-plan.md) — full technical specification, approved engine selection (`ShadowHook + ByteHook` + `LSPlant`), Layer 0 CA mounting, `OpenSSL`/`BoringSSL` foundation, extensible TLS Provider SPI, Tier 1 / Tier 2 / Non-Goal scope matrix, and PoC constraints.
-- [Security, Compliance & Risk Notice (`SECURITY_AND_COMPLIANCE.md`)](SECURITY_AND_COMPLIANCE.md) — authorized-testing scope, stability & no-warranty notice, non-commercial independence, and contact channels (informational notice only; does not modify GPLv3).
+- [Architecture & Feasibility Plan (`docs/architecture-plan.md`)](docs/architecture-plan.md)
+- [Security, Compliance & Risk Notice (`SECURITY_AND_COMPLIANCE.md`)](SECURITY_AND_COMPLIANCE.md)
+- [Non-Root APK Patcher Usage (`packaging/apk_patcher/README.md`)](packaging/apk_patcher/README.md)
+- [Android Demo App Regression Matrix (`tests/android_demo/README.md`)](tests/android_demo/README.md)
+- [Community TLS Provider Examples (`tls_providers/community_examples/README.md`)](tls_providers/community_examples/README.md)
 - [License (`LICENSE`)](LICENSE) — unmodified GNU General Public License v3.0.
-
-## Planned Scope Summary
-
-- **Layer 0 (Zero-Hook Foundation)**: Root Android 14–16 APEX system CA mount (`/apex/com.android.conscrypt/cacerts` + legacy system CA path); Non-Root standard `network_security_config.xml` injection.
-- **Tier 1 (Full Support)**: Layer 0, **OpenSSL / BoringSSL low-level TLS Hook foundation** (reused by upper-layer adapters), Java HTTPS / Conscrypt / OkHttp / Retrofit, React Native (OkHttp/Conscrypt), and official Android `libcronet` (Java `X509Util` / pinning layer + BoringSSL foundation).
-- **Tier 2 (Best-Effort)**: Flutter (`libflutter.so`, ARM64-first pattern matching built on the BoringSSL foundation with safe fallback), `.NET MAUI` (default `AndroidMessageHandler` reuses Tier 1; non-default `SocketsHttpHandler` via PoC), and WebView (`isolatedProcess` boundary).
-- **Community-Extensible TLS Provider API**: Official support does **not** include `wolfSSL`, `LibreSSL`, or `mbedTLS` due to differing symbol/API surfaces, but `dainsleif_core` defines a clean compile-time **TLS Backend Provider contract** so community forks or upstream PRs can extend them cleanly.
-- **Explicit Non-Goals**: Xamarin, stripped/proprietary custom Native TLS or privately forked stripped Cronet, commercial packers / anti-tamper / Play Integrity bypass in Non-Root mode.
 
 ## Contact
 
@@ -30,7 +79,3 @@ It does **not** embed a MITM proxy and does **not** forward or decrypt network t
 - **Development issues & feature requests**: `developer@shirabe.de`
 
 *(Dainsleif is a standalone non-commercial open-source project; no commercial licensing, SLA, or paid customization services are offered.)*
-
-## License
-
-Licensed under the unmodified **GNU General Public License v3.0** — see [LICENSE](LICENSE). Please also read [SECURITY_AND_COMPLIANCE.md](SECURITY_AND_COMPLIANCE.md) before using or deploying Dainsleif.

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import sys
 import tempfile
@@ -15,9 +16,12 @@ import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
-
-from packaging.apk_patcher import dainsleif_patcher as patcher
+_PATCHER_PATH = REPO_ROOT / "packaging" / "apk_patcher" / "dainsleif_patcher.py"
+_SPEC = importlib.util.spec_from_file_location("dainsleif_patcher", _PATCHER_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+patcher = importlib.util.module_from_spec(_SPEC)
+sys.modules["dainsleif_patcher"] = patcher
+_SPEC.loader.exec_module(patcher)
 
 
 def _make_pem_cert(der_payload: bytes) -> str:

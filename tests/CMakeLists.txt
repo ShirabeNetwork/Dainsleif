@@ -61,4 +61,34 @@ if(TARGET dainsleif_embedded_core)
         dainsleif_build_options
     )
     add_test(NAME dainsleif_loaders_tests COMMAND dainsleif_loaders_tests)
+
+    add_executable(dainsleif_e2e_integration_tests
+        e2e_integration_tests.cpp
+    )
+    target_link_libraries(dainsleif_e2e_integration_tests PRIVATE
+        dainsleif_embedded_core
+        dainsleif_zygisk_core
+        dainsleif_loader_common
+        dainsleif_adapters
+        dainsleif_tls_providers
+        dainsleif_engines
+        dainsleif_core
+        dainsleif_build_options
+    )
+    if(TARGET dainsleif_community_tls_examples)
+        add_dependencies(dainsleif_e2e_integration_tests dainsleif_community_tls_examples)
+        target_compile_definitions(dainsleif_e2e_integration_tests PRIVATE
+            DAINSLEIF_WITH_COMMUNITY_EXAMPLES=1
+        )
+        if(APPLE)
+            target_link_libraries(dainsleif_e2e_integration_tests PRIVATE
+                -Wl,-force_load,$<TARGET_FILE:dainsleif_community_tls_examples>
+            )
+        else()
+            target_link_libraries(dainsleif_e2e_integration_tests PRIVATE
+                -Wl,--whole-archive dainsleif_community_tls_examples -Wl,--no-whole-archive
+            )
+        endif()
+    endif()
+    add_test(NAME dainsleif_e2e_integration_tests COMMAND dainsleif_e2e_integration_tests)
 endif()
