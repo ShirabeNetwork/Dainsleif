@@ -76,10 +76,10 @@ python3 tests/verify_demo_and_compliance.py
 
 ## Documents
 
+- **[GitHub Releases](https://github.com/ShirabeNetwork/Dainsleif/releases)** — Prebuilt experimental KernelSU/Magisk flashable ZIPs, Non-Root bundles, and `SHA256SUMS.txt`
 - **[Root Installation & Operations Manual (`docs/root-installation-manual.md`)](docs/root-installation-manual.md)** — KernelSU/ZygiskNext & Magisk flashing, CA validation/injection, `config.json`, ADB monitor & kill-switch
 - **[Non-Root APK Patcher Usage (`packaging/apk_patcher/README.md`)](packaging/apk_patcher/README.md)** — Domain-scoped `network_security_config.xml` + embedded loader patching
 - **[Android 15 Live Unpinning & MITM Verification Report (`docs/android15-mitm-verification-report.md`)](docs/android15-mitm-verification-report.md)** — Surge CLI / MCP verification & per-HTTPS-implementation result matrix
-- [Architecture & Feasibility Plan (`docs/architecture-plan.md`)](docs/architecture-plan.md)
 - [Security, Compliance & Risk Notice (`SECURITY_AND_COMPLIANCE.md`)](SECURITY_AND_COMPLIANCE.md)
 - [Android Demo App Regression Matrix (`tests/android_demo/README.md`)](tests/android_demo/README.md)
 - [Community TLS Provider Examples (`tls_providers/community_examples/README.md`)](tls_providers/community_examples/README.md)

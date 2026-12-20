@@ -1,0 +1,215 @@
+name: Dainsleif Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.1.0-alpha.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify-host-and-compliance:
+    name: Host C++20 Tests & Compliance Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & Run Host C++20 Test Suite
+        run: |
+          cmake -S . -B build-host \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDAINSLEIF_BUILD_TESTS=ON \
+            -DDAINSLEIF_BUILD_COMMUNITY_EXAMPLES=ON \
+            -DDAINSLEIF_ENABLE_SANITIZERS=ON
+          cmake --build build-host -j"$(nproc)"
+          ctest --test-dir build-host --output-on-failure
+
+      - name: Run Layer 0 Script, Patcher & Compliance Tests
+        run: |
+          sh tests/module_scripts_test.sh
+          python3 tests/packaging_tests.py -v
+          python3 tests/verify_demo_and_compliance.py
+
+  build-android:
+    name: Build Release Android Binaries (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [ arm64-v8a, x86_64 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate Android NDK
+        id: ndk
+        run: |
+          NDK_PATH="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_HOME}/ndk-bundle}}"
+          if [ ! -d "$NDK_PATH" ] && [ -d "${ANDROID_HOME}/ndk" ]; then
+            NDK_PATH="$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)"
+          fi
+          echo "path=$NDK_PATH" >> "$GITHUB_OUTPUT"
+          echo "Using Android NDK: $NDK_PATH"
+
+      - name: Configure & Build Android Release (${{ matrix.abi }})
+        run: |
+          cmake -S . -B "build-android-${{ matrix.abi }}" \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.path }}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-29 \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDAINSLEIF_BUILD_TESTS=OFF
+          cmake --build "build-android-${{ matrix.abi }}" -j"$(nproc)"
+
+      - name: Verify 16 KB ELF Page Alignment
+        run: |
+          set -euo pipefail
+          for rel in core/libdainsleif_core.so loaders/libdainsleif_zygisk.so loaders/libdainsleif_embedded.so; do
+            sofile="build-android-${{ matrix.abi }}/$rel"
+            test -f "$sofile"
+            ALIGN_BAD=$(readelf -lW "$sofile" | awk '$1 == "LOAD" { align=$NF; if (align != "0x4000" && align != "0x10000") print align }')
+            if [ -n "$ALIGN_BAD" ]; then
+              echo "ERROR: $sofile PT_LOAD alignment not >= 16 KB: $ALIGN_BAD"
+              exit 1
+            fi
+          done
+
+      - name: Upload Built Release Native Artifacts (${{ matrix.abi }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-${{ matrix.abi }}
+          path: |
+            build-android-${{ matrix.abi }}/core/libdainsleif_core.so
+            build-android-${{ matrix.abi }}/loaders/libdainsleif_zygisk.so
+            build-android-${{ matrix.abi }}/loaders/libdainsleif_embedded.so
+            build-android-${{ matrix.abi }}/_prefab_cache/SHADOWHOOK/prefab/modules/shadowhook/libs/android.${{ matrix.abi }}/libshadowhook.so
+            build-android-${{ matrix.abi }}/_prefab_cache/SHADOWHOOK/jni/${{ matrix.abi }}/libshadowhook_nothing.so
+            build-android-${{ matrix.abi }}/_prefab_cache/BYTEHOOK/prefab/modules/bytehook/libs/android.${{ matrix.abi }}/libbytehook.so
+            build-android-${{ matrix.abi }}/_prefab_cache/LSPLANT/prefab/modules/lsplant/libs/android.${{ matrix.abi }}/liblsplant.so
+
+  publish-release:
+    name: Assemble & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [ verify-host-and-compliance, build-android ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download arm64-v8a artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-arm64-v8a
+          path: build-android-arm64-v8a
+
+      - name: Download x86_64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android-x86_64
+          path: build-android-x86_64
+
+      - name: Assemble Root Modules, Non-Root Bundles & SHA256SUMS.txt
+        id: pack
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p release-assets
+          DAINSLEIF_VERSION="${TAG}" DAINSLEIF_DIST_DIR="$(pwd)/release-assets" sh packaging/build_root_modules.sh
+
+          # Verify required runtime libraries are present inside both flashable ZIPs.
+          for z in "release-assets/dainsleif-ksu-${TAG}.zip" "release-assets/dainsleif-magisk-${TAG}.zip"; do
+            unzip -l "$z" | grep -q "zygisk/arm64-v8a.so"
+            unzip -l "$z" | grep -q "zygisk/x86_64.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libdainsleif_core.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libshadowhook.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libshadowhook_nothing.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libbytehook.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/liblsplant.so"
+          done
+
+          # Assemble Non-Root embedded loader + APK Patcher bundles per ABI.
+          for abi in arm64-v8a x86_64; do
+            stage="stage-nonroot-${abi}"
+            mkdir -p "${stage}/lib/${abi}"
+            cp "build-android-${abi}/core/libdainsleif_core.so" "${stage}/lib/${abi}/"
+            cp "build-android-${abi}/loaders/libdainsleif_embedded.so" "${stage}/lib/${abi}/"
+            for dep in \
+              "build-android-${abi}/_prefab_cache/SHADOWHOOK/prefab/modules/shadowhook/libs/android.${abi}/libshadowhook.so" \
+              "build-android-${abi}/_prefab_cache/SHADOWHOOK/jni/${abi}/libshadowhook_nothing.so" \
+              "build-android-${abi}/_prefab_cache/BYTEHOOK/prefab/modules/bytehook/libs/android.${abi}/libbytehook.so" \
+              "build-android-${abi}/_prefab_cache/LSPLANT/prefab/modules/lsplant/libs/android.${abi}/liblsplant.so"
+            do
+              if [ -f "$dep" ]; then
+                cp "$dep" "${stage}/lib/${abi}/"
+              fi
+            done
+            cp packaging/apk_patcher/dainsleif_patcher.py "${stage}/"
+            cp packaging/apk_patcher/README.md "${stage}/"
+            cp LICENSE SECURITY_AND_COMPLIANCE.md "${stage}/"
+            tar -czf "release-assets/dainsleif-nonroot-${abi}-${TAG}.tar.gz" -C "${stage}" .
+            rm -rf "${stage}"
+          done
+
+          (
+            cd release-assets
+            sha256sum dainsleif-*.zip dainsleif-*.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pack.outputs.tag }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          case "$TAG" in
+            *-*) PRERELEASE_FLAG="--prerelease" ;;
+          esac
+
+          cat > release-notes.md <<'EOF'
+          > **EXPERIMENTAL / WORK IN PROGRESS (WIP)**
+          >
+          > Prebuilt experimental artifacts for testing on dedicated Android 11–16 lab devices / emulators only. Dainsleif contains **no MITM proxy, no traffic forwarding, and no TLS decryption** — see [SECURITY_AND_COMPLIANCE.md](https://github.com/ShirabeNetwork/Dainsleif/blob/main/SECURITY_AND_COMPLIANCE.md).
+
+          ### Prebuilt Artifacts (`16 KB` ELF Page Aligned)
+
+          - **`dainsleif-ksu-<tag>.zip`** — Flashable KernelSU / KernelSU-Next + ZygiskNext module (`arm64-v8a` + `x86_64`, includes Layer 0 APEX CA mount, WebUI, and bundled `libdainsleif_core.so` / `ShadowHook` / `ByteHook` / `LSPlant`)
+          - **`dainsleif-magisk-<tag>.zip`** — Flashable Magisk (v27+ / v31.1+ on Android 15) + Zygisk module (`arm64-v8a` + `x86_64`)
+          - **`dainsleif-nonroot-arm64-v8a-<tag>.tar.gz`** & **`dainsleif-nonroot-x86_64-<tag>.tar.gz`** — Non-Root `libdainsleif_embedded.so`, `libdainsleif_core.so`, runtime dependencies, and `dainsleif_patcher.py`
+          - **`SHA256SUMS.txt`** — SHA-256 checksums for verifying all release archives
+
+          ### Documentation & Verification
+
+          - [Root Installation & Operations Manual](https://github.com/ShirabeNetwork/Dainsleif/blob/main/docs/root-installation-manual.md)
+          - [Non-Root APK Patcher Usage](https://github.com/ShirabeNetwork/Dainsleif/blob/main/packaging/apk_patcher/README.md)
+          - [Android 15 Live Unpinning & MITM Verification Report](https://github.com/ShirabeNetwork/Dainsleif/blob/main/docs/android15-mitm-verification-report.md)
+
+          ### Known Limitations
+          - **HTTP/3 (QUIC)** is not supported (external proxies must fall back to HTTP/2 or HTTP/1.1 TLS/TCP).
+          - Commercial packers, Play Integrity bypass, and isolated custom Raw-TLS `X509TrustManager` wrappers are not supported.
+          EOF
+
+          sed -i "s/<tag>/${TAG}/g" release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "$TAG" release-assets/* \
+              --title "Dainsleif ${TAG} (Experimental)" \
+              --notes-file release-notes.md \
+              $PRERELEASE_FLAG
+          fi

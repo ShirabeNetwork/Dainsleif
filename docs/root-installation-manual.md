@@ -25,12 +25,12 @@ Dainsleif contains **no MITM proxy, no traffic forwarder, and no TLS decryption*
 
 ## 2. Obtaining or Building the Flashable Module ZIP
 
-### Option A — Download from GitHub Actions Artifacts
+### Option A — Download Prebuilt Archives from GitHub Releases (or CI Artifacts)
 
-1. Open the latest green **Dainsleif CI** workflow run on GitHub Actions.
-2. Download the **`dainsleif-root-modules`** artifact, which contains:
-   - `dainsleif-ksu.zip` (for KernelSU + ZygiskNext)
-   - `dainsleif-magisk.zip` (for Magisk + Zygisk)
+1. Open [GitHub Releases](https://github.com/ShirabeNetwork/Dainsleif/releases) (or the latest green **Dainsleif CI** run artifacts).
+2. Download the matching flashable ZIP and verify against `SHA256SUMS.txt`:
+   - `dainsleif-ksu-<version>.zip` (for KernelSU + ZygiskNext)
+   - `dainsleif-magisk-<version>.zip` (for Magisk + Zygisk)
 
 ### Option B — Build Locally from Source (Android NDK)
 

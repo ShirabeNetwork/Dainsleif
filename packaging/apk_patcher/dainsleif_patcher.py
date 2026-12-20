@@ -52,7 +52,7 @@ FORBIDDEN_GLOBAL_KEYS = (
     "disable_ssl_verification",
 )
 
-# Known commercial packer / hardening stub markers (explicit Non-Goal in architecture-plan.md).
+# Known commercial packer / hardening stub markers (explicit Non-Goal in SECURITY_AND_COMPLIANCE.md).
 COMMERCIAL_PACKER_MARKERS: Tuple[Tuple[str, str], ...] = (
     ("libjiagu.so", "Qihoo 360 Jiagu packer"),
     ("libjiagu_64.so", "Qihoo 360 Jiagu packer"),

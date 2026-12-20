@@ -89,6 +89,10 @@ jobs:
             build-android-${{ matrix.abi }}/core/libdainsleif_core.so
             build-android-${{ matrix.abi }}/loaders/libdainsleif_zygisk.so
             build-android-${{ matrix.abi }}/loaders/libdainsleif_embedded.so
+            build-android-${{ matrix.abi }}/_prefab_cache/SHADOWHOOK/prefab/modules/shadowhook/libs/android.${{ matrix.abi }}/libshadowhook.so
+            build-android-${{ matrix.abi }}/_prefab_cache/SHADOWHOOK/jni/${{ matrix.abi }}/libshadowhook_nothing.so
+            build-android-${{ matrix.abi }}/_prefab_cache/BYTEHOOK/prefab/modules/bytehook/libs/android.${{ matrix.abi }}/libbytehook.so
+            build-android-${{ matrix.abi }}/_prefab_cache/LSPLANT/prefab/modules/lsplant/libs/android.${{ matrix.abi }}/liblsplant.so
 
   packaging-and-shellcheck:
     name: Layer 0 Scripts (shellcheck), APK Patcher & Compliance Audit
@@ -149,6 +153,19 @@ jobs:
           ls -lh packaging/dist/
           unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip
           unzip -l packaging/dist/dainsleif-magisk-v0.1.0.zip
-          unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip | grep -q "zygisk/arm64-v8a.so"
-          unzip -l packaging/dist/dainsleif-ksu-v0.1.0.zip | grep -q "zygisk/x86_64.so"
+          for z in packaging/dist/dainsleif-ksu-v0.1.0.zip packaging/dist/dainsleif-magisk-v0.1.0.zip; do
+            unzip -l "$z" | grep -q "zygisk/arm64-v8a.so"
+            unzip -l "$z" | grep -q "zygisk/x86_64.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libdainsleif_core.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libshadowhook.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libshadowhook_nothing.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/libbytehook.so"
+            unzip -l "$z" | grep -q "lib/arm64-v8a/liblsplant.so"
+          done
           unzip -l packaging/dist/dainsleif-magisk-v0.1.0.zip | grep -q "META-INF/com/google/android/update-binary"
+
+      - name: Upload Flashable Root Module Archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: dainsleif-root-modules
+          path: packaging/dist/*.zip
